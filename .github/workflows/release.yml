@@ -40,7 +40,8 @@ jobs:
           path: desktop/target/release/kedge-desktop.exe
 
   desktop-macos:
-    runs-on: macos-14
+    # Not macos-26: its Xcode has the Metal compiler, which GPUI needs, as a separate download.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -65,6 +66,9 @@ jobs:
 
   packages:
     needs: [desktop-windows, desktop-macos]
+    # A failed Mac build doesn't hold up the Windows and Linux installers. The
+    # dmg and release jobs still need every build to pass.
+    if: ${{ always() && needs.desktop-windows.result == 'success' }}
     # The oldest supported runner, so kedge-desktop's .deb works on older distros.
     runs-on: ubuntu-22.04
     steps:
@@ -89,17 +93,18 @@ jobs:
       - name: Build packages
         run: |
           KEDGE_DESKTOP_EXE=native/desktop-windows/kedge-desktop.exe \
-          KEDGE_DESKTOP_MAC=native/desktop-macos/kedge-desktop \
+          KEDGE_DESKTOP_MAC=$(ls native/desktop-macos/kedge-desktop || true) \
             scripts/package.sh
           scripts/package-desktop.sh
       - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
         with:
           name: packages
           path: dist/*
 
   dmg:
     needs: packages
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
     steps:
