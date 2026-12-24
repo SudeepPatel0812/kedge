@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+if [ "$1" = purge ]; then
+    # Images, containers and volumes in /var/lib/kedge are kept on purpose;
+    # delete that folder yourself if you want them gone.
+    rm -f /run/kedge/ui-token
+    getent group kedge >/dev/null && groupdel kedge || true
+fi
+exit 0

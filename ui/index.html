@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kedge</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='4' width='14' height='9' rx='1' fill='%23F2C230'/%3E%3Cpath d='M4 5v7M7 5v7M10 5v7M13 5v7' stroke='%231E2B35' stroke-width='1'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: Roboto; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/roboto-400.woff2") format("woff2"); }
+@font-face { font-family: Roboto; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/roboto-500.woff2") format("woff2"); }
+@font-face { font-family: Roboto; font-style: normal; font-weight: 600; font-display: swap; src: url("/fonts/roboto-600.woff2") format("woff2"); }
+:root {
+  --deck: #1E2B35;      /* page: painted steel deck */
+  --hull: #253641;      /* raised surfaces */
+  --rib: #34495A;       /* borders and rules */
+  --fog: #E4EAEE;       /* primary text */
+  --mist: #93A4B2;      /* secondary text */
+  --hazard: #F2C230;    /* primary actions, kedge's own overhead */
+  --go: #5DBB8A;        /* running */
+  --halt: #E26D5A;      /* failed */
+  --display: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --text: Roboto, system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+  --code: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--deck); color: var(--fog); font: 15px/1.5 var(--text); min-height: 100vh; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--hazard); outline-offset: 2px; }
+code, .mono { font-family: var(--code); font-size: 13px; }
+.muted { color: var(--mist); }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Top bar ---------------------------------------------------------------- */
+header.bar { display: flex; align-items: center; gap: 28px; padding: 14px 28px; border-bottom: 1px solid var(--rib); }
+.wordmark { font: 700 26px/1 var(--display); font-stretch: condensed; letter-spacing: .01em; display: flex; align-items: center; gap: 10px; }
+.wordmark svg { display: block; }
+nav { display: flex; gap: 4px; }
+nav button { background: none; border: 0; padding: 6px 12px; border-radius: 4px; color: var(--mist); cursor: pointer; font: 600 17px/1.2 var(--display); font-stretch: condensed; }
+nav button[aria-current="page"] { color: var(--fog); background: var(--hull); }
+nav button:hover { color: var(--fog); }
+.bar .spacer { flex: 1; }
+.btn { border: 1px solid var(--rib); background: var(--hull); padding: 7px 14px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: var(--mist); }
+.btn.primary { background: var(--hazard); border-color: var(--hazard); color: #1E2B35; font-weight: 600; }
+.btn.primary:hover { background: #F7D35C; }
+.btn.danger:hover { border-color: var(--halt); color: var(--halt); }
+.btn:disabled { opacity: .5; cursor: progress; }
+.btn.small { padding: 3px 10px; font-size: 13px; }
+
+main { padding: 0 28px 48px; max-width: 1400px; }
+
+/* The yard: every running container as a box sized by memory ------------- */
+.yard { padding: 28px 0 22px; }
+.yard h1 { font: 600 34px/1.1 var(--display); font-stretch: condensed; margin: 0 0 6px; }
+.yard p { margin: 0 0 18px; color: var(--mist); max-width: 72ch; }
+.yard p strong { color: var(--fog); font-weight: 600; }
+.stack { display: flex; gap: 3px; height: 64px; align-items: stretch; }
+.box {
+  position: relative; min-width: 34px; border-radius: 2px; cursor: pointer; overflow: hidden;
+  background-color: var(--paint);
+  background-image: repeating-linear-gradient(90deg, rgba(0,0,0,.0) 0 7px, rgba(0,0,0,.16) 7px 9px);
+  box-shadow: inset 0 3px 0 rgba(255,255,255,.12), inset 0 -3px 0 rgba(0,0,0,.25);
+  transition: flex-grow .6s ease;
+  border: 0; padding: 0; text-align: left; color: #fff;
+}
+.box .tag { position: absolute; left: 8px; bottom: 6px; right: 6px; font: 600 15px/1.1 var(--display); font-stretch: condensed; text-shadow: 0 1px 2px rgba(0,0,0,.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.box .tag small { display: block; font: 12px/1.2 var(--text); opacity: .85; }
+.box.overhead {
+  --paint: var(--hazard); min-width: 10px; flex: 0 0 10px; cursor: default;
+  background-image: repeating-linear-gradient(135deg, var(--hazard) 0 6px, #1E2B35 6px 12px);
+}
+.stack.empty { border: 2px dashed var(--rib); border-radius: 4px; align-items: center; justify-content: center; color: var(--mist); }
+.scale { display: flex; justify-content: space-between; color: var(--mist); font-size: 12px; margin-top: 6px; }
+
+/* Tables ----------------------------------------------------------------- */
+.section-head { display: flex; align-items: baseline; gap: 16px; margin: 18px 0 8px; }
+.section-head h2 { font: 600 22px/1.2 var(--display); font-stretch: condensed; margin: 0; }
+.section-head .spacer { flex: 1; }
+label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--mist); font-size: 14px; cursor: pointer; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; color: var(--mist); font-size: 13px; padding: 8px 10px; border-bottom: 1px solid var(--rib); white-space: nowrap; }
+td { padding: 10px; border-bottom: 1px solid var(--rib); vertical-align: middle; }
+tbody tr { cursor: pointer; }
+tbody tr:hover, tbody tr[aria-selected="true"] { background: var(--hull); }
+td.name { font-weight: 600; }
+td.name .mono { display: block; font-weight: 400; color: var(--mist); font-size: 12px; }
+td.cmd { max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mist); }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.actions { white-space: nowrap; text-align: right; }
+td.actions .btn + .btn { margin-left: 6px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; background: var(--mist); vertical-align: 1px; }
+.dot.running { background: var(--go); box-shadow: 0 0 0 3px rgba(93,187,138,.18); }
+.dot.failed { background: var(--halt); }
+.dot.restarting { background: var(--hazard); }
+.meter { width: 90px; height: 4px; background: var(--rib); border-radius: 2px; margin-top: 5px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--fog); }
+.meter i.high { background: var(--halt); }
+.empty-state { padding: 40px 0; color: var(--mist); }
+.empty-state p { margin: 0 0 14px; max-width: 60ch; }
+
+/* Detail panel ----------------------------------------------------------- */
+aside.panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); background: var(--hull);
+  border-left: 1px solid var(--rib); display: flex; flex-direction: column; z-index: 10;
+  transform: translateX(100%); transition: transform .22s ease; box-shadow: -18px 0 40px rgba(0,0,0,.35);
+}
+aside.panel.open { transform: none; }
+.panel-head { padding: 18px 20px 0; }
+.panel-head .row { display: flex; align-items: center; gap: 10px; }
+.panel-head h2 { font: 600 26px/1.15 var(--display); font-stretch: condensed; margin: 0; flex: 1; overflow-wrap: anywhere; }
+.panel-head .sub { color: var(--mist); margin: 4px 0 12px; font-size: 14px; }
+.close { background: none; border: 0; color: var(--mist); font-size: 22px; line-height: 1; cursor: pointer; padding: 4px 8px; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rib); padding: 0 20px; }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 10px; color: var(--mist); cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--fog); border-bottom-color: var(--hazard); }
+.panel-body { flex: 1; overflow: auto; padding: 16px 20px 20px; display: flex; flex-direction: column; min-height: 0; }
+pre.term {
+  margin: 0; flex: 1; min-height: 200px; overflow: auto; background: #16212A; border: 1px solid var(--rib); border-radius: 4px;
+  padding: 12px; font: 12.5px/1.55 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; color: #D6DEE4;
+}
+pre.term .err { color: #F0A090; }
+pre.term .note { color: var(--mist); }
+.toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.toolbar .spacer { flex: 1; }
+form.exec { display: flex; gap: 8px; margin-bottom: 10px; }
+form.exec input { flex: 1; font-family: var(--code); font-size: 13px; }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; }
+dl.facts dt { color: var(--mist); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Forms ------------------------------------------------------------------ */
+input[type=text], input[type=password], input[type=number], select, textarea {
+  background: #16212A; border: 1px solid var(--rib); border-radius: 4px; padding: 7px 10px; width: 100%;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--hazard); outline: none; }
+::placeholder { color: var(--mist); opacity: .55; }
+textarea { resize: vertical; min-height: 60px; font-family: var(--code); font-size: 13px; }
+dialog { background: var(--hull); color: var(--fog); border: 1px solid var(--rib); border-radius: 6px; padding: 0; width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 32px); }
+dialog::backdrop { background: rgba(10, 16, 21, .65); }
+dialog form { padding: 22px 24px; }
+dialog h2 { font: 600 28px/1.1 var(--display); font-stretch: condensed; margin: 0 0 4px; }
+dialog .lead { color: var(--mist); margin: 0 0 18px; }
+.field { margin-bottom: 14px; }
+.field > label { display: block; font-weight: 500; margin-bottom: 4px; }
+.field .hint { color: var(--mist); font-size: 13px; margin-top: 3px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+details.more { margin: 4px 0 14px; }
+details.more summary { cursor: pointer; color: var(--mist); margin-bottom: 12px; }
+.form-error { background: rgba(226,109,90,.12); border: 1px solid rgba(226,109,90,.5); color: #F4B3A6; padding: 9px 12px; border-radius: 4px; margin-bottom: 14px; white-space: pre-wrap; font-size: 14px; }
+.form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+form.pull { display: flex; gap: 8px; max-width: 520px; margin: 22px 0 6px; }
+
+/* Stacks ------------------------------------------------------------------ */
+.intro { color: var(--mist); max-width: 70ch; margin: 22px 0 4px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--rib); border-radius: 999px; padding: 2px 10px 2px 8px; margin: 2px 6px 2px 0; font-size: 13px; white-space: nowrap; }
+.chip .dot { margin: 0; width: 8px; height: 8px; }
+.chip.paint::before { content: ""; width: 10px; height: 8px; border-radius: 1px; background: var(--paint); }
+td.actions .btn + .btn { margin-left: 6px; }
+.editor-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin: 22px 0 14px; }
+.editor-head h2 { font: 600 30px/1.1 var(--display); font-stretch: condensed; margin: 0; flex: 1 1 auto; }
+.editor-head .field { margin: 0; width: 260px; }
+.editor .tabs { padding: 0; margin-bottom: 16px; }
+.svc { border: 1px solid var(--rib); border-left: 6px solid var(--paint, var(--rib)); border-radius: 4px; padding: 14px 18px 4px; margin-bottom: 14px; }
+.svc-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.svc-head input { font-weight: 600; max-width: 260px; }
+.svc-head .spacer { flex: 1; }
+.linkish { background: none; border: 0; color: var(--mist); cursor: pointer; text-decoration: underline; padding: 0; }
+.linkish:hover { color: var(--halt); }
+.deps label { display: inline-flex; align-items: center; gap: 6px; margin: 0 14px 6px 0; cursor: pointer; }
+.kept { color: var(--mist); font-size: 13px; margin: -4px 0 12px; }
+textarea.yaml { min-height: 460px; line-height: 1.55; tab-size: 2; }
+.warn-box { background: rgba(242,194,48,.08); border: 1px solid rgba(242,194,48,.4); color: #EBD58F; padding: 9px 12px; border-radius: 4px; margin: 0 0 14px; font-size: 14px; }
+.warn-box ul { margin: 4px 0 0; padding-left: 18px; }
+.editor-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 6px 0 14px; position: sticky; bottom: 0; background: var(--deck); padding: 12px 0; border-top: 1px solid var(--rib); }
+.editor-actions .spacer { flex: 1; }
+pre.term.out { min-height: 0; max-height: 320px; margin-bottom: 14px; }
+
+/* Toasts & gate ---------------------------------------------------------- */
+.offline { background: var(--halt); color: #fff; padding: 8px 20px; font-size: 14px; }
+.toasts { position: fixed; left: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 30; }
+.toast { background: var(--fog); color: var(--deck); padding: 9px 14px; border-radius: 4px; box-shadow: 0 6px 20px rgba(0,0,0,.35); max-width: 420px; font-size: 14px; }
+.toast.bad { background: var(--halt); color: #fff; }
+.gate { max-width: 560px; margin: 14vh auto; padding: 0 24px; }
+.gate h1 { font: 600 40px/1.1 var(--display); font-stretch: condensed; margin: 0 0 12px; }
+.gate p { color: var(--mist); }
+.gate code { background: var(--hull); padding: 2px 6px; border-radius: 3px; color: var(--fog); }
+
+@media (max-width: 900px) {
+  .hide-md { display: none; }
+  header.bar { gap: 14px; padding: 12px 16px; flex-wrap: wrap; }
+  main { padding: 0 16px 40px; }
+  .grid3 { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 600px) {
+  .hide-sm { display: none; }
+  .editor-actions { position: static; }
+  .grid3, .grid2 { grid-template-columns: 1fr; }
+  .yard h1 { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div id="gate" class="gate" hidden>
+  <h1>Open kedge from your apps</h1>
+  <p>This page needs an access token. Launch Kedge from your applications menu, or run <code>kedge open</code> in a terminal, and it opens with the token included.</p>
+  <p>Started it with <code>sudo kedge ui</code>? Use the full address it printed, including the part after <code>#token=</code>. Tokens reset when the computer restarts.</p>
+</div>
+
+<div id="app" hidden>
+  <div class="offline" id="offline" role="alert" hidden>Can't reach kedge, so this page isn't up to date. If you're on Windows or a Mac, its Linux VM may have stopped: open Kedge again from the Start menu or Applications.</div>
+  <header class="bar">
+    <div class="wordmark">
+      <svg width="30" height="22" viewBox="0 0 30 22" aria-hidden="true"><rect x="1" y="3" width="28" height="17" rx="1.5" fill="#F2C230"/><path d="M6 5v13M10.5 5v13M15 5v13M19.5 5v13M24 5v13" stroke="#1E2B35" stroke-width="1.6"/></svg>
+      kedge
+    </div>
+    <nav aria-label="Sections">
+      <button data-view="containers" aria-current="page">Containers</button>
+      <button data-view="stacks">Stacks</button>
+      <button data-view="images">Images</button>
+    </nav>
+    <div class="spacer"></div>
+    <button class="btn primary" id="open-run">Run a container</button>
+  </header>
+
+  <main>
+    <section id="view-containers">
+      <div class="yard">
+        <h1 id="yard-title">Nothing running</h1>
+        <p id="yard-summary"></p>
+        <div class="stack" id="stack" aria-label="Running containers sized by memory use"></div>
+        <div class="scale" id="scale"></div>
+      </div>
+
+      <div class="section-head">
+        <h2>Containers</h2>
+        <div class="spacer"></div>
+        <label class="check"><input type="checkbox" id="show-all" checked> Show stopped containers</label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Name</th><th class="hide-sm">Image</th><th class="hide-md">Command</th><th>Status</th>
+            <th class="hide-sm">Memory</th><th class="hide-md">CPU</th><th class="hide-md">Network</th><th><span class="sr">Actions</span></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="containers-empty" hidden>
+        <p>No containers yet. Start one from an image you have pulled, or pull one first from the Images tab.</p>
+        <button class="btn primary" data-action="open-run">Run a container</button>
+      </div>
+    </section>
+
+
+    <section id="view-stacks" hidden>
+      <div id="stack-list-view">
+        <p class="intro">A stack is a group of containers that run together, described in one compose file. Build it here, deploy it with one click, and download the file to run the same setup with kedge or any Compose-compatible engine on any server.</p>
+        <div class="section-head">
+          <h2>Stacks</h2>
+          <div class="spacer"></div>
+          <button class="btn primary" id="new-stack">New stack</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Stack</th><th>Services</th><th class="hide-sm">Status</th><th></th></tr></thead>
+            <tbody id="stack-rows"></tbody>
+          </table>
+        </div>
+        <div class="empty-state" id="stacks-empty" hidden>
+          <p>No stacks yet. Create one to run several containers together, like a website with its database.</p>
+          <button class="btn primary" data-action="new-stack">New stack</button>
+        </div>
+      </div>
+
+      <div id="stack-editor" class="editor" hidden>
+        <div class="editor-head">
+          <h2 id="editor-title">New stack</h2>
+          <div class="field">
+            <label for="stack-name">Stack name</label>
+            <input type="text" id="stack-name" placeholder="shop" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <pre class="term out" id="deploy-output" hidden tabindex="0" aria-label="Deploy output"></pre>
+        <div class="tabs" role="tablist">
+          <button role="tab" data-etab="form" aria-selected="true">Services</button>
+          <button role="tab" data-etab="yaml" aria-selected="false">Compose file</button>
+        </div>
+        <div class="form-error" id="editor-error" hidden></div>
+        <div class="warn-box" id="editor-warnings" hidden></div>
+        <div data-epane="form">
+          <div id="svc-list"></div>
+          <button class="btn" id="add-service">Add a service</button>
+          <button class="linkish" id="use-example" style="margin-left:14px">Start from an example</button>
+        </div>
+        <div data-epane="yaml" hidden>
+          <textarea class="yaml" id="stack-yaml" spellcheck="false" aria-label="Compose file"></textarea>
+          <p class="muted" style="font-size:13px">Standard Compose format. Paste an existing docker-compose.yml here to import it.</p>
+        </div>
+        <div class="editor-actions">
+          <button class="btn" id="editor-cancel">Back to stacks</button>
+          <div class="spacer"></div>
+          <button class="btn" id="editor-download">Download compose.yaml</button>
+          <button class="btn" id="editor-save">Save</button>
+          <button class="btn primary" id="editor-deploy">Save and deploy</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-images" hidden>
+      <form class="pull" id="pull-form">
+        <input type="text" id="pull-name" placeholder="Image to pull, e.g. alpine or nginx:1.27" aria-label="Image to pull" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">Pull image</button>
+      </form>
+      <p class="muted" id="pull-status">Images come from Docker Hub unless the name starts with a registry, like ghcr.io/org/app.</p>
+      <div class="section-head"><h2>Images on this machine</h2></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Image</th><th class="hide-sm">ID</th><th class="hide-sm">Layers</th><th class="hide-md">Default command</th><th class="hide-sm">Pulled</th><th></th></tr></thead>
+          <tbody id="image-rows"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="images-empty" hidden><p>No images yet. Pull one above to get started.</p></div>
+
+      <div class="section-head"><h2>Registry sign-ins</h2><span class="spacer"></span><button class="btn small" type="button" id="login-open">Sign in to a registry</button></div>
+      <p class="muted" id="logins-empty">You aren't signed in to any registry. Public images don't need it. Private images do, and on Docker Hub signing in also raises how many images you can pull per hour.</p>
+      <div class="table-wrap" id="logins-wrap" hidden>
+        <table>
+          <thead><tr><th>Registry</th><th>Signed in as</th><th></th></tr></thead>
+          <tbody id="login-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <aside class="panel" id="panel" aria-labelledby="panel-title" role="dialog" aria-modal="false">
+    <div class="panel-head">
+      <div class="row">
+        <span class="dot" id="panel-dot"></span>
+        <h2 id="panel-title"></h2>
+        <button class="btn small" id="panel-start">Start</button>
+        <button class="btn small" id="panel-restart">Restart</button>
+        <button class="btn small" id="panel-stop">Stop</button>
+        <button class="btn small danger" id="panel-remove">Remove</button>
+        <button class="close" id="panel-close" aria-label="Close details">&times;</button>
+      </div>
+      <p class="sub" id="panel-sub"></p>
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="logs" aria-selected="true">Logs</button>
+      <button role="tab" data-tab="exec" aria-selected="false">Run a command</button>
+      <button role="tab" data-tab="details" aria-selected="false">Details</button>
+    </div>
+    <div class="panel-body" data-pane="logs">
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="follow" checked> Follow new output</label>
+        <div class="spacer"></div>
+        <button class="btn small" id="clear-logs">Clear view</button>
+      </div>
+      <pre class="term" id="log-view" tabindex="0" aria-label="Container output"></pre>
+    </div>
+    <div class="panel-body" data-pane="exec" hidden>
+      <form class="exec" id="exec-form">
+        <input type="text" id="exec-cmd" placeholder="ps aux" aria-label="Command to run inside the container" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">Run</button>
+      </form>
+      <pre class="term" id="exec-view" tabindex="0" aria-label="Command output"><span class="note">Runs inside the container, like `kedge exec`. Each command runs on its own and can't read keyboard input; output appears when it finishes.</span></pre>
+    </div>
+    <div class="panel-body" data-pane="details" hidden>
+      <dl class="facts" id="facts"></dl>
+    </div>
+  </aside>
+
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <form id="login-form" method="dialog">
+      <h2 id="login-title">Sign in to a registry</h2>
+      <p class="lead">Saved on this machine so kedge can pull private images. Where the registry offers access tokens, use one instead of your account password.</p>
+      <div class="form-error" id="login-error" hidden></div>
+      <div class="field">
+        <label for="l-registry">Registry</label>
+        <input type="text" id="l-registry" placeholder="Docker Hub" autocomplete="off" spellcheck="false">
+        <div class="hint">Leave empty for Docker Hub, or enter a host such as ghcr.io.</div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="l-user">Username</label><input type="text" id="l-user" autocomplete="username" spellcheck="false"></div>
+        <div class="field"><label for="l-pass">Password or access token</label><input type="password" id="l-pass" autocomplete="current-password"></div>
+      </div>
+      <div class="form-actions">
+        <button class="btn" type="button" id="login-cancel">Cancel</button>
+        <button class="btn primary" type="submit">Sign in</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="run-dialog" aria-labelledby="run-title">
+    <form id="run-form" method="dialog">
+      <h2 id="run-title">Run a container</h2>
+      <p class="lead">It starts in the background. If the image isn't on this machine yet, kedge pulls it first.</p>
+      <div class="form-error" id="run-error" hidden></div>
+      <div class="grid2">
+        <div class="field">
+          <label for="f-image">Image</label>
+          <input type="text" id="f-image" list="image-list" required autocomplete="off" spellcheck="false" placeholder="alpine">
+          <datalist id="image-list"></datalist>
+        </div>
+        <div class="field">
+          <label for="f-name">Name</label>
+          <input type="text" id="f-name" autocomplete="off" spellcheck="false" placeholder="Picked for you if empty">
+        </div>
+      </div>
+      <div class="field">
+        <label for="f-cmd">Command</label>
+        <input type="text" id="f-cmd" class="mono" autocomplete="off" spellcheck="false" placeholder="Leave empty to use the image's default">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="f-ports">Ports</label>
+          <textarea id="f-ports" spellcheck="false" placeholder="8080:80"></textarea>
+          <div class="hint">One per line, host port then container port.</div>
+        </div>
+        <div class="field">
+          <label for="f-env">Environment</label>
+          <textarea id="f-env" spellcheck="false" placeholder="MODE=dev"></textarea>
+          <div class="hint">One KEY=value per line.</div>
+        </div>
+      </div>
+      <details class="more">
+        <summary>Limits, folders and network</summary>
+        <div class="grid3">
+          <div class="field"><label for="f-mem">Memory</label><input type="text" id="f-mem" placeholder="256m"></div>
+          <div class="field"><label for="f-cpus">CPUs</label><input type="number" id="f-cpus" min="0.01" step="0.1" placeholder="0.5"></div>
+          <div class="field"><label for="f-pids">Max processes</label><input type="number" id="f-pids" min="1" step="1" placeholder="100"></div>
+        </div>
+        <div class="field">
+          <label for="f-vols">Shared folders</label>
+          <textarea id="f-vols" spellcheck="false" placeholder="/srv/site:/usr/share/nginx/html:ro"></textarea>
+          <div class="hint">One per line: folder on this machine, path in the container, and :ro to make it read-only.</div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="f-net">Network</label>
+            <select id="f-net">
+              <option value="bridge">Own IP address (bridge)</option>
+              <option value="host">Share this machine's network (host)</option>
+              <option value="none">No network (none)</option>
+            </select>
+          </div>
+          <div class="field"><label for="f-workdir">Working folder</label><input type="text" id="f-workdir" placeholder="Image default"></div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="f-restart">Restart</label>
+            <select id="f-restart">
+              <option value="no">Never</option>
+              <option value="unless-stopped">Unless you stop it (also after a reboot)</option>
+              <option value="always">Always</option>
+              <option value="on-failure">If it fails</option>
+            </select>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="f-rm"> Remove the container when it exits</label>
+      </details>
+      <p class="muted" id="run-progress" aria-live="polite" hidden></p>
+      <div class="form-actions">
+        <button class="btn" type="button" id="run-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="run-submit">Run container</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</div>
+
+<script>
+"use strict";
+const PAINT = ["#3F7CAC", "#4E8F6A", "#8C6BB1", "#C98A3A", "#5A9AA8", "#B5536B", "#6F86C9", "#7A9A3E"];
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// --- token -----------------------------------------------------------------
+let token = null;
+(function readToken() {
+  const m = location.hash.match(/token=([0-9a-f]+)/);
+  try {
+    if (m) sessionStorage.setItem("kedge-token", m[1]);
+    token = m ? m[1] : sessionStorage.getItem("kedge-token");
+  } catch { token = m ? m[1] : null; }
+  if (m) history.replaceState(null, "", location.pathname); // keep the token out of the address bar
+})();
+
+class ApiError extends Error {}
+async function api(path, body) {
+  let res;
+  try {
+    res = await fetch("/api/" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "X-Kedge-Token": token || "", "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // No answer at all: kedge (or the VM it runs in) isn't running.
+    $("#offline").hidden = false;
+    throw new ApiError("Can't reach kedge. Is it still running?");
+  }
+  $("#offline").hidden = true;
+  if (res.status === 401) { showGate(); throw new ApiError("Not authorised"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || `Request failed (${res.status})`);
+  return data;
+}
+// While a long request (run, pull) is in flight, poll for its latest output
+// line and pass it to onLine. Returns the job id to send and a stop function.
+function trackJob(onLine) {
+  const job = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+  let done = false; // a poll still in flight must not overwrite the final message
+  const timer = setInterval(async () => {
+    try {
+      const { line } = await api(`progress/${job}`);
+      // Skip the container ID `run -d` prints last; tidy the layer lines.
+      if (!done && line && !/^[0-9a-f]{64}$/.test(line)) onLine(line.replace(/^layer /, "Downloading layer "));
+    } catch {}
+  }, 700);
+  return { job, stop: () => { done = true; clearInterval(timer); } };
+}
+function showGate() { $("#gate").hidden = false; $("#app").hidden = true; stopPolling(); }
+
+// --- formatting ------------------------------------------------------------
+function bytes(n) {
+  if (n == null) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n : n < 10 ? n.toFixed(1) : Math.round(n)) + " " + u[i];
+}
+function ago(secs) {
+  const d = Math.max(0, secs);
+  const [n, w] = d < 60 ? [d, "second"] : d < 3600 ? [Math.floor(d / 60), "minute"] : d < 86400 ? [Math.floor(d / 3600), "hour"] : [Math.floor(d / 86400), "day"];
+  return `${n} ${w}${n === 1 ? "" : "s"}`;
+}
+function statusText(c, now) {
+  if (c.status === "running") {
+    const h = c.health?.status;
+    return "Up " + ago(now - (c.started || c.created)) + (h ? ` (${h === "starting" ? "health check pending" : h})` : "");
+  }
+  if (c.status === "created") return "Created";
+  if (c.status === "restarting") return `Restarting after exit code ${c.exit_code ?? "?"}`;
+  const code = c.exit_code == null ? "" : ` with code ${c.exit_code}`;
+  return c.finished ? `Exited${code}, ${ago(now - c.finished)} ago` : `Exited${code}`;
+}
+function dotClass(c) {
+  if (c.status === "running") return c.health?.status === "unhealthy" ? "failed" : "running";
+  if (c.status === "restarting") return "restarting";
+  return c.exit_code && c.exit_code !== 0 && c.exit_code !== 143 ? "failed" : "";
+}
+function paint(id) { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PAINT[h % PAINT.length]; }
+function shellSplit(s) {
+  const out = []; let cur = "", q = null, any = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) { if (ch === q) q = null; else if (ch === "\\" && q === '"' && i + 1 < s.length) cur += s[++i]; else cur += ch; }
+    else if (ch === "'" || ch === '"') { q = ch; any = true; }
+    else if (ch === "\\" && i + 1 < s.length) { cur += s[++i]; any = true; }
+    else if (/\s/.test(ch)) { if (cur || any) out.push(cur); cur = ""; any = false; }
+    else cur += ch;
+  }
+  if (q) throw new Error("A quote in the command isn't closed.");
+  if (cur || any) out.push(cur);
+  return out;
+}
+const lines = s => s.split("\n").map(x => x.trim()).filter(Boolean);
+
+function toast(msg, bad = false) {
+  const el = document.createElement("div");
+  el.className = "toast" + (bad ? " bad" : ""); el.textContent = msg;
+  $("#toasts").append(el);
+  setTimeout(() => el.remove(), bad ? 7000 : 3500);
+}
+
+// --- state & polling ---------------------------------------------------------
+let state = null, selected = null, pollTimer = null;
+const cpuPrev = new Map(); // id -> {ns, t}
+const cpuPct = new Map();
+
+async function refresh() {
+  try {
+    const s = await api("state");
+    const t = performance.now();
+    for (const c of s.containers) {
+      const ns = c.stats?.cpu_ns;
+      if (ns == null) { cpuPrev.delete(c.id); cpuPct.delete(c.id); continue; }
+      const prev = cpuPrev.get(c.id);
+      if (prev) cpuPct.set(c.id, Math.max(0, (ns - prev.ns) / ((t - prev.t) * 1e6) * 100));
+      cpuPrev.set(c.id, { ns, t });
+    }
+    state = s;
+    render();
+  } catch (e) { if (!(e instanceof ApiError)) console.warn(e); }
+}
+function startPolling() { stopPolling(); refresh(); pollTimer = setInterval(refresh, 2000); }
+function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
+
+// --- rendering ---------------------------------------------------------------
+function render() {
+  renderYard(); renderContainers(); renderImages();
+  if (selected) renderPanelHead();
+}
+
+function renderYard() {
+  const running = state.containers.filter(c => c.status === "running");
+  const used = running.reduce((a, c) => a + (c.stats?.mem || 0), 0);
+  const overhead = running.reduce((a, c) => a + (c.shim_pss || 0), 0);
+  $("#yard-title").textContent = running.length === 0 ? "Nothing running"
+    : `${running.length} container${running.length === 1 ? "" : "s"} running`;
+  $("#yard-summary").innerHTML = running.length === 0
+    ? "Containers you start appear here, each drawn as a box sized by the memory it uses."
+    : `Together they use <strong>${bytes(used)}</strong> of memory. kedge uses <strong>${bytes(overhead)}</strong> to watch them, shown as the striped sliver, and has no background service.`;
+
+  const stack = $("#stack");
+  if (running.length === 0) {
+    stack.className = "stack empty"; stack.innerHTML = "<span>No containers running</span>";
+    $("#scale").innerHTML = ""; return;
+  }
+  stack.className = "stack";
+  stack.querySelector(":scope > span")?.remove(); // the empty-state text, if we just left it
+  // Reuse boxes so widths animate between polls instead of re-rendering.
+  const keep = new Set();
+  for (const c of running) {
+    keep.add(c.id);
+    let box = stack.querySelector(`[data-id="${c.id}"]`);
+    if (!box) {
+      box = document.createElement("button");
+      box.className = "box"; box.dataset.id = c.id;
+      box.style.setProperty("--paint", paint(c.id));
+      box.innerHTML = '<span class="tag"></span>';
+      box.addEventListener("click", () => openPanel(c.id));
+      stack.append(box);
+    }
+    const mem = c.stats?.mem || 0;
+    box.style.flexGrow = Math.max(mem, used * 0.01, 1);
+    box.style.flexBasis = "0";
+    box.title = `${c.name}: ${bytes(c.stats?.mem)}`;
+    box.setAttribute("aria-label", `${c.name}, ${bytes(c.stats?.mem)}. Show details`);
+    box.querySelector(".tag").innerHTML = `${esc(c.name)}<small>${bytes(c.stats?.mem)}</small>`;
+  }
+  for (const box of $$(".box[data-id]", stack)) if (!keep.has(box.dataset.id)) box.remove();
+  let sliver = $(".box.overhead", stack);
+  if (!sliver) { sliver = document.createElement("div"); sliver.className = "box overhead"; stack.append(sliver); }
+  sliver.title = `kedge: ${bytes(overhead)}`;
+  stack.append(sliver);
+  const total = state.host.mem_total;
+  $("#scale").innerHTML = `<span>Containers: ${bytes(used)}</span><span>${total ? `This machine has ${bytes(total)} of memory` : ""}</span>`;
+}
+
+function renderContainers() {
+  const showAll = $("#show-all").checked;
+  const list = state.containers.filter(c => showAll || c.status === "running");
+  $("#containers-empty").hidden = state.containers.length > 0;
+  const now = state.now;
+  $("#rows").innerHTML = list.map(c => {
+    const s = c.stats || {};
+    const limit = s.mem_limit || null;
+    const pct = limit && s.mem != null ? Math.min(100, s.mem / limit * 100) : null;
+    const cpu = cpuPct.get(c.id);
+    const netInfo = c.status !== "running" ? "–"
+      : c.net === "bridge" ? esc(c.ip || "–") + (c.ports.length ? `<div class="muted">${esc(c.ports.map(p => p.replace(":", " → ")).join(", "))}</div>` : "")
+      : c.net === "host" ? "Host network" : "No network";
+    return `<tr data-id="${c.id}" aria-selected="${selected === c.id}" tabindex="0">
+      <td class="name"><span class="dot ${dotClass(c)}"></span>${esc(c.name)}<span class="mono">${c.id.slice(0, 12)}</span></td>
+      <td class="hide-sm">${esc(c.image)}${c.stack ? `<div class="muted" style="font-size:13px">Stack ${esc(c.stack)}</div>` : ""}</td>
+      <td class="cmd mono hide-md" title="${esc(c.command.join(" "))}">${esc(c.command.join(" "))}</td>
+      <td>${esc(statusText(c, now))}</td>
+      <td class="num hide-sm">${c.status === "running" ? `${bytes(s.mem)}${limit ? ` <span class="muted">of ${bytes(limit)}</span>` : ""}${pct != null ? `<div class="meter"><i class="${pct > 85 ? "high" : ""}" style="width:${pct}%"></i></div>` : ""}` : "–"}</td>
+      <td class="num hide-md">${c.status === "running" && cpu != null ? cpu.toFixed(1) + "%" : "–"}</td>
+      <td class="hide-md">${netInfo}</td>
+      <td class="actions">${c.status === "running" || c.status === "restarting"
+        ? `<button class="btn small" data-act="stop">Stop</button>`
+        : `${c.can_start ? `<button class="btn small" data-act="start">Start</button>` : ""}<button class="btn small danger" data-act="remove">Remove</button>`}</td>
+    </tr>`;
+  }).join("");
+}
+
+function renderImages() {
+  const imgs = state.images;
+  $("#images-empty").hidden = imgs.length > 0;
+  $("#image-rows").innerHTML = imgs.map(i => `<tr data-image="${esc(i.name)}">
+    <td class="name">${esc(i.name)}</td>
+    <td class="mono hide-sm">${esc(i.id)}</td>
+    <td class="num hide-sm">${i.layers || 1}</td>
+    <td class="cmd mono hide-md">${esc(i.cmd.join(" "))}</td>
+    <td class="hide-sm">${ago(state.now - i.created)} ago</td>
+    <td class="actions"><button class="btn small" data-act="run">Run</button><button class="btn small danger" data-act="rmi">Remove</button></td>
+  </tr>`).join("");
+  $("#image-list").innerHTML = imgs.map(i => `<option value="${esc(i.name)}">`).join("");
+  const logins = state.logins || [];
+  $("#logins-empty").hidden = logins.length > 0;
+  $("#logins-wrap").hidden = logins.length === 0;
+  $("#login-rows").innerHTML = logins.map(l => `<tr data-registry="${esc(l.registry)}" data-name="${esc(l.name)}">
+    <td class="name">${esc(l.name)}</td><td>${esc(l.username)}</td>
+    <td class="actions"><button class="btn small" data-act="logout">Sign out</button></td>
+  </tr>`).join("");
+}
+
+// --- detail panel -----------------------------------------------------------
+let logOffset = -1, logTimer = null;
+const current = () => state?.containers.find(c => c.id === selected);
+
+function openPanel(id) {
+  if (selected !== id) { logOffset = -1; $("#log-view").textContent = ""; resetExecView(); }
+  selected = id;
+  $("#panel").classList.add("open");
+  renderPanelHead(); renderContainers();
+  selectTab("logs"); // opening a container always starts on its logs
+  clearInterval(logTimer); pollLogs(); logTimer = setInterval(pollLogs, 1500);
+}
+function closePanel() {
+  $("#panel").classList.remove("open"); selected = null; clearInterval(logTimer);
+  if (state) renderContainers();
+}
+function renderPanelHead() {
+  const c = current();
+  if (!c) { closePanel(); return; }
+  $("#panel-title").textContent = c.name;
+  $("#panel-dot").className = "dot " + dotClass(c);
+  $("#panel-sub").textContent = `${c.image}, ${statusText(c, state.now).toLowerCase()}`;
+  const live = c.status === "running" || c.status === "restarting";
+  $("#panel-stop").hidden = !live;
+  $("#panel-restart").hidden = c.status !== "running";
+  $("#panel-start").hidden = live || !c.can_start;
+  $("#exec-form button").disabled = c.status !== "running";
+  $("#exec-cmd").disabled = c.status !== "running";
+  if (c.status !== "running") $("#exec-cmd").placeholder = "Start the container to run commands in it";
+  else $("#exec-cmd").placeholder = "ps aux";
+  const s = c.stats || {};
+  const facts = [
+    ["ID", `<span class="mono">${c.id}</span>`],
+    ["Image", esc(c.image)],
+    ["Command", `<span class="mono">${esc(c.command.join(" "))}</span>`],
+    ["Created", `${ago(state.now - c.created)} ago`],
+    ["Network", c.net === "host" ? "Shares this machine's network" : c.net === "none" ? "None"
+      : `Own IP${c.ip ? ` <span class="mono">${esc(c.ip)}</span>` : ""}${c.net !== "bridge" ? ` on network <b>${esc(c.net)}</b>, where other containers reach it by name` : ""}`],
+    ["Ports", c.ports.length ? esc(c.ports.map(p => p.replace(":", " → ")).join(", ")) : "None published"],
+    ["Restart", ({ no: "Never", always: "Always", "unless-stopped": "Unless you stop it" }[c.restart] || (c.restart.startsWith("on-failure") ? "If it fails" + (c.restart.includes(":") ? `, up to ${c.restart.split(":")[1]} times` : "") : c.restart))
+      + (c.restart_count ? `, restarted ${c.restart_count} time${c.restart_count === 1 ? "" : "s"}` : "")],
+  ];
+  if (c.health) {
+    const h = c.health, last = h.last;
+    const lastText = last ? `last check ${ago(state.now - last.start)} ago ${last.exit_code === 0 ? "passed" : "failed"}` : "no check has run yet";
+    const out = last && last.exit_code !== 0 && last.output.trim() ? `<div class="mono muted" style="font-size:12px;margin-top:3px">${esc(last.output.trim().slice(0, 300))}</div>` : "";
+    facts.push(["Health", ({ healthy: "Healthy", unhealthy: `Unhealthy after ${h.failing_streak} failed checks in a row`, starting: "Starting" }[h.status] || esc(h.status)) + `, ${lastText}` + out]);
+  }
+  if (c.status === "running") facts.push(
+    ["Process ID", `<span class="mono">${c.pid}</span> on this machine, 1 inside`],
+    ["Memory", `${bytes(s.mem)}${s.mem_limit ? ` of ${bytes(s.mem_limit)} allowed` : ", no limit"}`],
+    ["Processes", `${s.pids ?? "–"}${s.pids_limit ? ` of ${s.pids_limit} allowed` : ""}`],
+    ["Watched by", `kedge-shim, ${bytes(c.shim_pss)}`],
+  );
+  $("#facts").innerHTML = facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+function selectTab(name) {
+  for (const b of $$(".tabs button")) b.setAttribute("aria-selected", b.dataset.tab === name);
+  for (const p of $$("[data-pane]")) p.hidden = p.dataset.pane !== name;
+}
+async function pollLogs() {
+  if (!selected) return;
+  const id = selected;
+  try {
+    const r = await api(`containers/${id}/logs?offset=${logOffset}`);
+    if (id !== selected) return;
+    const view = $("#log-view");
+    if (!r.available) {
+      view.innerHTML = '<span class="note">This container was started in a terminal, so its output went there instead of to a log.</span>';
+      clearInterval(logTimer); return;
+    }
+    if (r.reset) view.innerHTML = '<span class="note">Older output moved to the rotated log files.\n</span>';
+    if (logOffset === -1) view.innerHTML = r.truncated ? '<span class="note">Showing the most recent output.\n</span>' : "";
+    if (r.data) view.append(document.createTextNode(r.data));
+    if (logOffset === -1 && !r.data) view.innerHTML = '<span class="note">No output yet.</span>';
+    else if (r.data) view.querySelector(".note:only-child")?.remove();
+    logOffset = r.offset;
+    if ($("#follow").checked) view.scrollTop = view.scrollHeight;
+  } catch (e) { if (e instanceof ApiError && /no such container/.test(e.message)) closePanel(); }
+}
+function resetExecView() {
+  $("#exec-view").innerHTML = '<span class="note">Runs inside the container, like `kedge exec`. Each command runs on its own and can\'t read keyboard input; output appears when it finishes.</span>';
+}
+
+// --- actions -------------------------------------------------------------------
+async function act(id, what) {
+  const c = state.containers.find(x => x.id === id); if (!c) return;
+  if (what === "remove" && c.status === "running" && !confirm(`Stop and remove ${c.name}? Its files and logs are deleted.`)) return;
+  if (what === "remove" && c.status !== "running" && !confirm(`Remove ${c.name}? Its files and logs are deleted.`)) return;
+  const words = { stop: ["Stopping", "Stopped"], remove: ["Removing", "Removed"], start: ["Starting", "Started"], restart: ["Restarting", "Restarted"] }[what];
+  toast(`${words[0]} ${c.name}…`);
+  try {
+    await api(`containers/${id}/${what}`, {});
+    toast(`${words[1]} ${c.name}`);
+    if (what === "remove" && selected === id) closePanel();
+  } catch (e) { toast(e.message, true); }
+  refresh();
+}
+
+$("#rows").addEventListener("click", e => {
+  const tr = e.target.closest("tr[data-id]"); if (!tr) return;
+  const btn = e.target.closest("button[data-act]");
+  if (btn) { e.stopPropagation(); act(tr.dataset.id, btn.dataset.act); return; }
+  openPanel(tr.dataset.id);
+});
+$("#rows").addEventListener("keydown", e => {
+  const tr = e.target.closest("tr[data-id]");
+  if (tr && (e.key === "Enter" || e.key === " ") && e.target === tr) { e.preventDefault(); openPanel(tr.dataset.id); }
+});
+$("#panel-close").addEventListener("click", closePanel);
+$("#panel-stop").addEventListener("click", () => act(selected, "stop"));
+$("#panel-start").addEventListener("click", () => act(selected, "start"));
+$("#panel-restart").addEventListener("click", () => act(selected, "restart"));
+$("#panel-remove").addEventListener("click", () => act(selected, "remove"));
+$$(".tabs button").forEach(b => b.addEventListener("click", () => selectTab(b.dataset.tab)));
+$("#clear-logs").addEventListener("click", () => { $("#log-view").textContent = ""; });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && selected && !$("#run-dialog").open && !$("#login-dialog").open) closePanel(); });
+$("#show-all").addEventListener("change", () => state && renderContainers());
+
+$("#exec-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const input = $("#exec-cmd"), view = $("#exec-view"), btn = $("#exec-form button");
+  let cmd;
+  try { cmd = shellSplit(input.value.trim()); } catch (err) { toast(err.message, true); return; }
+  if (!cmd.length) return;
+  if (view.querySelector(".note:only-child")) view.textContent = "";
+  view.append(Object.assign(document.createElement("span"), { className: "note", textContent: `$ ${input.value.trim()}\n` }));
+  btn.disabled = true;
+  try {
+    const r = await api(`containers/${selected}/exec`, { cmd });
+    if (r.stdout) view.append(document.createTextNode(r.stdout));
+    if (r.stderr) view.append(Object.assign(document.createElement("span"), { className: "err", textContent: r.stderr }));
+    view.append(Object.assign(document.createElement("span"), { className: "note", textContent: `exited with code ${r.code}\n\n` }));
+    input.value = "";
+  } catch (err) {
+    view.append(Object.assign(document.createElement("span"), { className: "err", textContent: err.message + "\n\n" }));
+  } finally { btn.disabled = false; view.scrollTop = view.scrollHeight; input.focus(); }
+});
+
+// Views
+$$("nav button").forEach(b => b.addEventListener("click", () => {
+  $$("nav button").forEach(x => x.removeAttribute("aria-current"));
+  b.setAttribute("aria-current", "page");
+  for (const sec of $$("main > section")) sec.hidden = sec.id !== "view-" + b.dataset.view;
+  if (b.dataset.view === "stacks") loadStacks();
+}));
+
+// Run dialog
+const dlg = $("#run-dialog");
+function openRun(image = "") {
+  $("#run-form").reset(); $("#run-error").hidden = true; $("#run-progress").hidden = true; $("#f-image").value = image;
+  dlg.showModal(); (image ? $("#f-name") : $("#f-image")).focus();
+}
+$("#open-run").addEventListener("click", () => openRun());
+document.addEventListener("click", e => { if (e.target.closest("[data-action=open-run]")) openRun(); });
+$("#run-cancel").addEventListener("click", () => dlg.close());
+$("#run-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const err = $("#run-error"), btn = $("#run-submit");
+  err.hidden = true;
+  let cmd;
+  try { cmd = shellSplit($("#f-cmd").value.trim()); } catch (x) { err.textContent = x.message; err.hidden = false; return; }
+  const num = id => { const v = $(id).value.trim(); return v === "" ? undefined : Number(v); };
+  const spec = {
+    image: $("#f-image").value.trim(), name: $("#f-name").value.trim(), cmd,
+    ports: lines($("#f-ports").value), env: lines($("#f-env").value), volumes: lines($("#f-vols").value),
+    memory: $("#f-mem").value.trim(), cpus: num("#f-cpus"), pids: num("#f-pids"),
+    net: $("#f-net").value, workdir: $("#f-workdir").value.trim(), rm: $("#f-rm").checked,
+    restart: $("#f-restart").value,
+  };
+  if (spec.rm && spec.restart !== "no") { err.textContent = "Choose either a restart setting or removing it when it exits, not both."; err.hidden = false; return; }
+  const local = state?.images.some(i => i.name === spec.image || i.name === spec.image + ":latest");
+  btn.disabled = true; btn.textContent = local ? "Starting…" : "Pulling and starting…";
+  const prog = $("#run-progress");
+  const track = trackJob(line => { prog.textContent = line; prog.hidden = false; });
+  spec.job = track.job;
+  try {
+    const r = await api("containers", spec);
+    dlg.close();
+    toast(`Started ${spec.name || "container"}`);
+    await refresh();
+    if (r.id && state.containers.some(c => c.id === r.id)) openPanel(r.id);
+  } catch (x) { err.textContent = x.message; err.hidden = false; }
+  finally { track.stop(); prog.hidden = true; btn.disabled = false; btn.textContent = "Run container"; }
+});
+
+// Images
+$("#pull-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = $("#pull-name").value.trim(); if (!name) return;
+  const btn = $("#pull-form button"), status = $("#pull-status");
+  btn.disabled = true; btn.textContent = "Pulling…";
+  status.textContent = `Pulling ${name}. Large images can take a minute.`;
+  const track = trackJob(line => { status.textContent = line; });
+  try {
+    await api("images/pull", { image: name, job: track.job });
+    status.textContent = `Pulled ${name}.`; toast(`Pulled ${name}`); $("#pull-name").value = "";
+  } catch (x) {
+    const host = (x.message.match(/kedge login( [^`\s]+)?`/) || [])[1];
+    status.textContent = x.message;
+    if (x.message.includes("kedge login")) {
+      const b = document.createElement("button");
+      b.className = "btn small"; b.type = "button"; b.style.marginLeft = "8px";
+      b.textContent = "Sign in";
+      b.addEventListener("click", () => openLogin(host ? host.trim() : ""));
+      status.append(b);
+    } else toast(x.message, true);
+  }
+  finally { track.stop(); btn.disabled = false; btn.textContent = "Pull image"; refresh(); }
+});
+
+// Registry sign-ins
+const loginDlg = $("#login-dialog");
+function openLogin(registry = "") {
+  $("#login-error").hidden = true;
+  $("#l-registry").value = registry; $("#l-user").value = ""; $("#l-pass").value = "";
+  loginDlg.showModal(); (registry ? $("#l-user") : $("#l-registry")).focus();
+}
+$("#login-open").addEventListener("click", () => openLogin());
+$("#login-cancel").addEventListener("click", () => loginDlg.close());
+$("#login-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("#login-form button[type=submit]"), err = $("#login-error");
+  err.hidden = true; btn.disabled = true; btn.textContent = "Signing in…";
+  try {
+    const r = await api("registry/login", { registry: $("#l-registry").value.trim(), username: $("#l-user").value.trim(), password: $("#l-pass").value });
+    loginDlg.close(); toast(r.output.replace(/^Logged in to/, "Signed in to"));
+  } catch (x) { err.textContent = x.message.replace(/^login to/, "Sign-in to"); err.hidden = false; }
+  finally { $("#l-pass").value = ""; btn.disabled = false; btn.textContent = "Sign in"; refresh(); }
+});
+$("#login-rows").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act=logout]"); if (!btn) return;
+  const row = btn.closest("tr");
+  try { await api("registry/logout", { registry: row.dataset.registry }); toast(`Signed out of ${row.dataset.name}`); }
+  catch (x) { toast(x.message, true); }
+  refresh();
+});
+$("#image-rows").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-act]"); if (!btn) return;
+  const name = btn.closest("tr").dataset.image;
+  if (btn.dataset.act === "run") { openRun(name); return; }
+  if (!confirm(`Remove the image ${name}? Containers already created from it are not affected.`)) return;
+  try { await api("images/remove", { image: name }); toast(`Removed ${name}`); }
+  catch (x) { toast(x.message, true); }
+  refresh();
+});
+
+
+// --- stacks -----------------------------------------------------------------------
+let stacks = [], editor = null; // editor: {name, existing, tab, model}
+const RESTARTS = [["", "Never"], ["unless-stopped", "Unless stopped"], ["always", "Always"], ["on-failure", "If it fails"]];
+const quoteArg = a => /^[\w@%+=:,./-]+$/.test(a) ? a : "'" + a.replace(/'/g, `'"'"'`) + "'";
+const isNamedVolume = v => v.includes(":") && !/^[\/.~]/.test(v.split(":")[0]);
+
+async function loadStacks() {
+  try { stacks = (await api("stacks")).stacks; renderStacks(); } catch (e) { if (!(e instanceof ApiError)) console.warn(e); }
+}
+function renderStacks() {
+  $("#stacks-empty").hidden = stacks.length > 0;
+  $("#stack-rows").innerHTML = stacks.map(st => {
+    const total = st.services.length;
+    const status = st.error ? `<span style="color:var(--halt)">File has a problem</span>`
+      : total === 0 ? "No services" : st.running === 0 ? "Stopped" : `${st.running} of ${total} running`;
+    const chips = st.services.map(sv => `<span class="chip"><span class="dot ${sv.status === "running" ? "running" : ""}"></span>${esc(sv.name)}</span>`).join("");
+    return `<tr data-stack="${esc(st.name)}">
+      <td class="name">${esc(st.name)}${st.saved ? "" : `<span class="mono" style="font-family:var(--text)">Started from the command line</span>`}</td>
+      <td>${chips || "–"}</td>
+      <td class="hide-sm">${status}</td>
+      <td class="actions">
+        ${st.saved ? `<button class="btn small" data-sact="up">${st.running ? "Update" : "Deploy"}</button>` : ""}
+        ${st.running ? `<button class="btn small" data-sact="down">Stop</button>` : ""}
+        ${st.saved ? `<button class="btn small" data-sact="edit">Edit</button><button class="btn small" data-sact="download">Download</button>` : ""}
+        <button class="btn small danger" data-sact="delete">Delete</button>
+      </td></tr>`;
+  }).join("");
+}
+$("#stack-rows").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-sact]"); if (!btn) return;
+  const name = btn.closest("tr").dataset.stack, st = stacks.find(x => x.name === name), act = btn.dataset.sact;
+  if (act === "edit") return openEditor(st);
+  if (act === "download") return download(st.yaml);
+  if (act === "delete" && !confirm(`Delete the stack ${name}? Its containers are removed. Named volumes are kept.`)) return;
+  btn.disabled = true;
+  const verb = { up: "Deploying", down: "Stopping", delete: "Deleting" }[act];
+  toast(`${verb} ${name}…`);
+  try {
+    await api(`stacks/${encodeURIComponent(name)}/${act}`, {});
+    toast({ up: `Deployed ${name}`, down: `Stopped ${name}`, delete: `Deleted ${name}` }[act]);
+  } catch (x) { toast(x.message, true); }
+  await loadStacks(); refresh();
+});
+document.addEventListener("click", e => { if (e.target.closest("[data-action=new-stack]")) openEditor(null); });
+$("#new-stack").addEventListener("click", () => openEditor(null));
+
+function blankService(i) { return { name: i ? `service${i + 1}` : "web", image: "", command: [], environment: [], ports: [], volumes: [], depends_on: [], restart: null, mem_limit: null, extra: {} }; }
+async function openEditor(st) {
+  editor = { name: st?.name || "", existing: !!st, tab: "form", model: { name: null, services: [blankService(0)], volumes: [], extra: {} } };
+  $("#stack-list-view").hidden = true; $("#stack-editor").hidden = false;
+  $("#editor-title").textContent = st ? `Edit ${st.name}` : "New stack";
+  $("#stack-name").value = editor.name; $("#stack-name").disabled = !!st;
+  $("#deploy-output").hidden = true; showEditorError(null); showWarnings([]);
+  if (st) {
+    $("#stack-yaml").value = st.yaml || "";
+    try { const r = await api("stacks/parse", { yaml: st.yaml || "" }); editor.model = r.project; showWarnings(r.warnings); }
+    catch (x) { selectEditorTab("yaml"); showEditorError(x.message); return; }
+  }
+  selectEditorTab("form"); renderServices();
+  (st ? $("#svc-list input") : $("#stack-name")).focus();
+}
+function closeEditor() { editor = null; $("#stack-editor").hidden = true; $("#stack-list-view").hidden = false; loadStacks(); }
+$("#editor-cancel").addEventListener("click", closeEditor);
+
+function showEditorError(msg) { const el = $("#editor-error"); el.hidden = !msg; el.textContent = msg || ""; }
+function showWarnings(list) {
+  const el = $("#editor-warnings"); el.hidden = !list?.length;
+  el.innerHTML = list?.length ? `Works, with some notes:<ul>${list.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
+}
+function selectEditorTab(tab) {
+  editor.tab = tab;
+  for (const b of $$("[data-etab]")) b.setAttribute("aria-selected", b.dataset.etab === tab);
+  for (const p of $$("[data-epane]")) p.hidden = p.dataset.epane !== tab;
+}
+$$("[data-etab]").forEach(b => b.addEventListener("click", async () => {
+  if (!editor || b.dataset.etab === editor.tab) return;
+  showEditorError(null);
+  try {
+    if (b.dataset.etab === "yaml") {
+      collectServices();
+      if (editor.model.services.every(sv => !sv.image)) {
+        // Nothing entered yet: open an empty file, ready for pasting.
+        $("#stack-yaml").value = ""; showWarnings([]);
+        $("#stack-yaml").placeholder = "services:\n  web:\n    image: nginx:alpine\n    ports:\n      - \"8080:80\"";
+      } else {
+        const r = await api("stacks/render", { project: editor.model });
+        $("#stack-yaml").value = r.yaml; showWarnings(r.warnings);
+      }
+    } else {
+      const r = await api("stacks/parse", { yaml: $("#stack-yaml").value });
+      editor.model = r.project; showWarnings(r.warnings); renderServices();
+    }
+    selectEditorTab(b.dataset.etab);
+  } catch (x) { showEditorError(x.message); }
+}));
+
+function renderServices() {
+  const svcs = editor.model.services;
+  $("#svc-list").innerHTML = svcs.map((sv, i) => {
+    const others = svcs.filter((_, j) => j !== i).map(o => o.name).filter(Boolean);
+    const kept = Object.keys(sv.extra || {}).concat(sv.entrypoint ? ["entrypoint"] : [], sv.env_file?.length ? ["env_file"] : [],
+      sv.cpus != null ? ["cpus"] : [], sv.pids_limit != null ? ["pids_limit"] : [], sv.container_name ? ["container_name"] : [],
+      sv.hostname ? ["hostname"] : [], sv.working_dir ? ["working_dir"] : [], sv.network_mode ? ["network_mode"] : [], sv.labels?.length ? ["labels"] : []);
+    return `<fieldset class="svc" data-i="${i}" style="--paint:${paint(sv.name || String(i))}">
+      <div class="svc-head">
+        <input type="text" data-f="name" value="${esc(sv.name)}" aria-label="Service name" placeholder="Service name" spellcheck="false">
+        <div class="spacer"></div>
+        ${svcs.length > 1 ? `<button class="linkish" data-remove="${i}">Remove service</button>` : ""}
+      </div>
+      <div class="grid2">
+        <div class="field"><label>Image</label><input type="text" data-f="image" value="${esc(sv.image)}" placeholder="nginx:alpine" list="image-list" spellcheck="false"></div>
+        <div class="field"><label>Command</label><input type="text" class="mono" data-f="command" value="${esc((sv.command || []).map(quoteArg).join(" "))}" placeholder="Image default" spellcheck="false"></div>
+      </div>
+      <div class="grid3">
+        <div class="field"><label>Ports</label><textarea data-f="ports" placeholder="8080:80" spellcheck="false">${esc((sv.ports || []).join("\n"))}</textarea></div>
+        <div class="field"><label>Environment</label><textarea data-f="environment" placeholder="KEY=value" spellcheck="false">${esc((sv.environment || []).join("\n"))}</textarea></div>
+        <div class="field"><label>Folders</label><textarea data-f="volumes" placeholder="dbdata:/var/lib/data" spellcheck="false">${esc((sv.volumes || []).join("\n"))}</textarea>
+          <div class="hint">A name like <code>dbdata</code> makes a volume that keeps its data. Paths starting with ./ are relative to the stack's file.</div></div>
+      </div>
+      <div class="grid3">
+        <div class="field"><label>Starts after</label><div class="deps">${others.length ? others.map(o => `<label><input type="checkbox" data-dep="${esc(o)}" ${(sv.depends_on || []).includes(o) ? "checked" : ""}> ${esc(o)}</label>`).join("") : `<span class="muted">No other services yet</span>`}</div></div>
+        <div class="field"><label>Restart</label><select data-f="restart">${RESTARTS.map(([v, l]) => `<option value="${v}" ${(sv.restart || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <div class="hint">Starts the service again if it stops, and after a reboot.</div></div>
+        <div class="field"><label>Memory limit</label><input type="text" data-f="mem_limit" value="${esc(sv.mem_limit || "")}" placeholder="No limit"></div>
+      </div>
+      ${kept.length ? `<p class="kept">Also set in the compose file: ${kept.map(esc).join(", ")}. Edit those in the Compose file tab.</p>` : ""}
+    </fieldset>`;
+  }).join("");
+}
+function collectServices() {
+  if (!editor || editor.tab !== "form") return;
+  const named = new Set(editor.model.volumes || []);
+  editor.model.services = $$("#svc-list .svc").map(fs => {
+    const old = editor.model.services[+fs.dataset.i] || {};
+    const f = k => fs.querySelector(`[data-f="${k}"]`).value;
+    const sv = { ...old, name: f("name").trim(), image: f("image").trim(), command: shellSplit(f("command").trim()),
+      ports: lines(f("ports")), environment: lines(f("environment")), volumes: lines(f("volumes")),
+      depends_on: $$("[data-dep]", fs).filter(c => c.checked).map(c => c.dataset.dep),
+      restart: f("restart") || null, mem_limit: f("mem_limit").trim() || null };
+    sv.volumes.filter(isNamedVolume).forEach(v => named.add(v.split(":")[0]));
+    return sv;
+  });
+  editor.model.volumes = [...named].filter(v => editor.model.services.some(s => s.volumes.some(x => x.split(":")[0] === v)));
+}
+$("#svc-list").addEventListener("click", e => {
+  const rm = e.target.closest("[data-remove]"); if (!rm) return;
+  collectServices();
+  const gone = editor.model.services.splice(+rm.dataset.remove, 1)[0];
+  editor.model.services.forEach(s => s.depends_on = (s.depends_on || []).filter(d => d !== gone.name));
+  renderServices();
+});
+// Renaming a service only refreshes the "Starts after" choices elsewhere,
+// so typing and tabbing through the form never loses input or focus.
+function refreshDeps() {
+  const blocks = $$("#svc-list .svc");
+  const names = blocks.map(fs => fs.querySelector('[data-f="name"]').value.trim());
+  blocks.forEach((fs, i) => {
+    const checked = new Set($$("[data-dep]", fs).filter(c => c.checked).map(c => c.dataset.dep));
+    const others = names.filter((n, j) => j !== i && n);
+    fs.style.setProperty("--paint", paint(names[i] || String(i)));
+    fs.querySelector(".deps").innerHTML = others.length
+      ? others.map(o => `<label><input type="checkbox" data-dep="${esc(o)}" ${checked.has(o) ? "checked" : ""}> ${esc(o)}</label>`).join("")
+      : '<span class="muted">No other services yet</span>';
+  });
+}
+$("#svc-list").addEventListener("input", e => { if (e.target.matches('[data-f="name"]')) refreshDeps(); });
+$("#add-service").addEventListener("click", () => {
+  try { collectServices(); } catch (x) { showEditorError(x.message); return; }
+  editor.model.services.push(blankService(editor.model.services.length)); renderServices();
+  $$("#svc-list .svc").at(-1).querySelector('[data-f="name"]').select();
+});
+$("#use-example").addEventListener("click", () => {
+  if (editor.model.services.some(s => s.image) && !confirm("Replace the services you've entered with the example?")) return;
+  editor.model = { name: null, volumes: ["dbdata"], extra: {}, services: [
+    { name: "web", image: "nginx:alpine", command: [], ports: ["8080:80"], environment: [], volumes: ["./site:/usr/share/nginx/html:ro"], depends_on: ["db"], restart: "unless-stopped", mem_limit: "128m", extra: {} },
+    { name: "db", image: "postgres:16-alpine", command: [], ports: [], environment: ["POSTGRES_PASSWORD=change-me", "POSTGRES_DB=shop"], volumes: ["dbdata:/var/lib/postgresql/data"], depends_on: [], restart: "unless-stopped", mem_limit: "256m", extra: {} },
+  ] };
+  if (!$("#stack-name").value) $("#stack-name").value = "shop";
+  selectEditorTab("form"); renderServices(); showWarnings([]);
+});
+
+async function currentYaml() {
+  if (editor.tab === "form") {
+    collectServices();
+    const r = await api("stacks/render", { project: editor.model });
+    showWarnings(r.warnings); return r.yaml;
+  }
+  const yaml = $("#stack-yaml").value;
+  const r = await api("stacks/parse", { yaml }); showWarnings(r.warnings);
+  return yaml;
+}
+function download(yaml, filename = "compose.yaml") {
+  const url = URL.createObjectURL(new Blob([yaml], { type: "application/yaml" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function saveStack() {
+  const yaml = await currentYaml();
+  const r = await api("stacks/save", { name: $("#stack-name").value.trim(), yaml });
+  editor.name = r.name; editor.existing = true;
+  $("#stack-name").disabled = true; $("#editor-title").textContent = `Edit ${r.name}`;
+  return r.name;
+}
+$("#editor-download").addEventListener("click", async () => {
+  showEditorError(null);
+  try { download(await currentYaml()); } catch (x) { showEditorError(x.message); }
+});
+$("#editor-save").addEventListener("click", async () => {
+  showEditorError(null);
+  try { const n = await saveStack(); toast(`Saved ${n}`); } catch (x) { showEditorError(x.message); }
+});
+$("#editor-deploy").addEventListener("click", async () => {
+  showEditorError(null);
+  const btn = $("#editor-deploy"), out = $("#deploy-output");
+  btn.disabled = true; btn.textContent = "Deploying…";
+  try {
+    const name = await saveStack();
+    out.hidden = false; out.textContent = `Deploying ${name}. Images that aren't on this machine are pulled first…`;
+    out.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const r = await api(`stacks/${encodeURIComponent(name)}/up`, {});
+    out.textContent = r.output || "Done.";
+    toast(`Deployed ${name}`); refresh();
+  } catch (x) { out.hidden = true; showEditorError(x.message); }
+  finally { btn.disabled = false; btn.textContent = "Save and deploy"; }
+});
+
+// Boot
+if (!token) showGate();
+else { $("#app").hidden = false; startPolling(); }
+document.addEventListener("visibilitychange", () => {
+  if (!token) return;
+  if (document.hidden) stopPolling(); else if (!$("#app").hidden) startPolling();
+});
+</script>
+</body>
+</html>

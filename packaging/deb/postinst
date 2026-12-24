@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    getent group kedge >/dev/null || groupadd --system kedge
+    # Let the person who ran `sudo apt install` open the dashboard.
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" >/dev/null 2>&1; then
+        usermod -aG kedge "$SUDO_USER" || true
+        echo "kedge: added $SUDO_USER to the kedge group (log out and back in to use it)."
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl enable --now kedge-ui.socket || true
+        systemctl enable kedge-boot.service || true
+    fi
+fi
+exit 0

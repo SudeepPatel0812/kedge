@@ -1,0 +1,14 @@
+Package: kedge
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: kedge maintainers <kedge@example.invalid>
+Installed-Size: @SIZE@
+Depends: libc6 (>= 2.31), iproute2, iptables, util-linux
+Recommends: xdg-utils
+Section: admin
+Priority: optional
+Description: small daemonless container runtime written in Rust
+ kedge pulls standard OCI images and runs containers using namespaces,
+ cgroups and overlayfs, with no always-on daemon. It includes compose
+ support and a web dashboard ("Kedge" in your app menu, or `kedge open`)
+ that systemd starts on demand.

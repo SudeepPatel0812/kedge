@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kedge vs Docker: runtime memory benchmark</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --ring: rgba(11, 11, 11, 0.10);
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --on-fill: #ffffff;
+  --on-fill-yellow: #0b0b0b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255, 255, 255, 0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
+    --on-fill: #ffffff; --on-fill-yellow: #0b0b0b;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --ring: rgba(255, 255, 255, 0.10);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
+  --on-fill: #ffffff; --on-fill-yellow: #0b0b0b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.viz-root { background: var(--page); color: var(--text-primary); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 24px 64px; }
+h1 { font-size: 34px; line-height: 1.15; margin: 0 0 8px; font-weight: 650; letter-spacing: -0.01em; }
+.lede { color: var(--text-secondary); margin: 0 0 28px; max-width: 70ch; }
+h2 { font-size: 19px; margin: 0 0 2px; font-weight: 600; }
+.sub { color: var(--text-secondary); margin: 0 0 14px; font-size: 14px; }
+.card { background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px; padding: 22px 24px; margin-bottom: 20px; position: relative; }
+.card-head { display: flex; gap: 16px; align-items: flex-start; }
+.card-head > div { flex: 1; }
+button { font: inherit; font-size: 13px; color: var(--text-primary); background: transparent; border: 1px solid var(--ring); border-radius: 6px; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--ring); }
+button:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+.kpi { background: var(--surface-1); border: 1px solid var(--ring); border-radius: 10px; padding: 16px 18px; }
+.kpi .label { color: var(--text-secondary); font-size: 13px; margin-bottom: 10px; }
+.kpi .row { display: flex; align-items: baseline; gap: 8px; }
+.kpi .row + .row { margin-top: 4px; }
+.kpi .who { display: inline-flex; align-items: center; gap: 6px; width: 64px; font-size: 13px; color: var(--text-secondary); }
+.kpi .who i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.kpi .val { font-size: 26px; font-weight: 650; line-height: 1.2; }
+.kpi .row.second .val { font-size: 17px; font-weight: 500; color: var(--text-secondary); }
+.kpi .ratio { color: var(--text-secondary); font-size: 13px; margin-top: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--text-secondary); margin: 0 0 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.chart { width: 100%; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--ring); border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.12); white-space: nowrap; display: none; z-index: 2; }
+.tip b { font-weight: 600; }
+.tip .r { display: flex; align-items: center; gap: 6px; }
+.tip .r i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+dl.env { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; font-size: 14px; }
+dl.env dt { color: var(--text-secondary); }
+dl.env dd { margin: 0; overflow-wrap: anywhere; }
+.method { font-size: 14px; color: var(--text-secondary); max-width: 80ch; }
+.method p { margin: 0 0 8px; }
+.empty { padding: 40px; text-align: center; color: var(--text-secondary); }
+@media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 520px) { .kpis { grid-template-columns: 1fr; } h1 { font-size: 27px; } }
+@media (prefers-reduced-motion: no-preference) { button { transition: background .12s; } }
+</style>
+</head>
+<body class="viz-root">
+<main id="app"></main>
+<script>
+const DATA = /*__DATA__*/null;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+const fmtMB = v => v == null ? "–" : v === 0 ? "0 MB" : v >= 100 ? `${Math.round(v)} MB` : v >= 10 ? `${v.toFixed(1)} MB` : `${v.toFixed(2)} MB`;
+const fmtMs = v => v == null ? "–" : `${Math.round(v)} ms`;
+const NAMES = { kedge: "kedge", docker: "Docker" };
+const PARTS = [
+  ["kedge-shim", "kedge-shim (one per container)", "--series-1"],
+  ["dockerd", "dockerd", "--series-2"],
+  ["containerd", "containerd", "--series-3"],
+  ["containerd-shim", "containerd-shim (one per container)", "--series-4"],
+  ["docker-proxy", "docker-proxy (per published port)", "--series-5"],
+];
+const SERIES = { kedge: "--series-1", docker: "--series-2" };
+
+function svgEl(tag, attrs, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+/** A scale whose ticks are round numbers: returns { max, ticks }. */
+function scale(v, target = 5) {
+  if (!(v > 0)) v = 1;
+  const raw = v / target, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * p).find(s => s >= raw);
+  const max = Math.ceil(v / step) * step;
+  const ticks = [];
+  for (let t = 0; t <= max + step / 2; t += step) ticks.push(+t.toFixed(10));
+  return { max, ticks };
+}
+const tickLabel = t => t === 0 ? "0" : t >= 10 || Number.isInteger(t) ? String(Math.round(t)) : String(+t.toFixed(2));
+
+function render() {
+  const app = $("#app");
+  if (!DATA) {
+    app.innerHTML = `<div class="empty">This is the report template. Run <code>sudo python3 scripts/bench_report.py</code> to make a report with your numbers.</div>`;
+    return;
+  }
+  const S = DATA.summary, env = DATA.environment;
+  const runtimes = Object.keys(S);
+  const hasDocker = !!S.docker;
+  const maxN = Math.max(...DATA.settings.sizes);
+  const at = (rt, n) => S[rt]?.points.find(p => p.n === n);
+  const ratio = (a, b) => (a && b) ? `${(b / a).toFixed(b / a >= 10 ? 0 : 1)}× less with kedge` : "";
+  const date = new Date(env.date);
+
+  const kpi = (label, key, fmt, note) => {
+    const k = key("kedge"), d = hasDocker ? key("docker") : null;
+    return `<div class="kpi"><div class="label">${label}</div>
+      <div class="row"><span class="who"><i style="background:var(--series-1)"></i>kedge</span><span class="val">${fmt(k)}</span></div>
+      ${hasDocker ? `<div class="row second"><span class="who"><i style="background:var(--series-2)"></i>Docker</span><span class="val">${fmt(d)}</span></div>` : ""}
+      ${note ? `<div class="ratio">${note(k, d)}</div>` : ""}</div>`;
+  };
+
+  app.innerHTML = `
+    <h1>${hasDocker ? "kedge uses a fraction of Docker's memory" : "kedge runtime memory"}</h1>
+    <p class="lede">Memory used by each container runtime's own processes while running idle containers, not the containers' programs. Measured on ${esc(env.host)}, ${date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}, with the median of ${DATA.settings.repeats} runs per point.</p>
+    <div class="kpis">
+      ${kpi("With no containers running", rt => S[rt].idle_mb ?? 0, fmtMB, (k, d) => hasDocker ? (k === 0 ? "kedge runs no background service" : ratio(k, d)) : "No background service")}
+      ${kpi("Each extra container adds", rt => S[rt].per_container_mb, fmtMB, (k, d) => hasDocker ? ratio(k, d) : "")}
+      ${kpi(`With ${maxN} containers`, rt => at(rt, maxN)?.pss_mb, fmtMB, (k, d) => hasDocker ? ratio(k, d) : "")}
+      ${kpi("Starting one container", rt => S[rt].start_ms_median, fmtMs, (k, d) => hasDocker && k && d ? (k < d ? `${(d / k).toFixed(1)}× faster with kedge` : `${(k / d).toFixed(1)}× slower with kedge`) : "Time for <code>run -d</code> to return")}
+    </div>
+
+    <section class="card" id="c-mem">
+      <div class="card-head"><div><h2>Memory as containers are added</h2><p class="sub">Proportional set size (PSS) of the runtime's processes, in MB</p></div><button data-png="c-mem">Save as PNG</button></div>
+      ${runtimes.length > 1 ? `<div class="legend">${runtimes.map(rt => `<span><i style="background:var(${SERIES[rt]})"></i>${NAMES[rt]}</span>`).join("")}</div>` : ""}
+      <div class="chart" id="chart-mem"></div>
+    </section>
+
+    <section class="card" id="c-parts">
+      <div class="card-head"><div><h2>Where the memory goes with ${maxN} containers</h2><p class="sub">PSS by process, in MB</p></div><button data-png="c-parts">Save as PNG</button></div>
+      <div class="legend" id="parts-legend"></div>
+      <div class="chart" id="chart-parts"></div>
+    </section>
+
+    <section class="card" id="c-start">
+      <div class="card-head"><div><h2>Time to start a container</h2><p class="sub">Median time for <code>run -d</code> to return, in milliseconds, over every container started</p></div><button data-png="c-start">Save as PNG</button></div>
+      <div class="chart" id="chart-start"></div>
+    </section>
+
+    <section class="card">
+      <h2>All results</h2>
+      <p class="sub">Medians over ${DATA.settings.repeats} runs. Private is memory no other process shares. <a href="results.csv" download>Download CSV</a></p>
+      <table><thead><tr><th>Runtime</th><th>Containers</th><th>PSS</th><th>RSS</th><th>Private</th><th>Processes</th><th>Start (median)</th></tr></thead>
+      <tbody>${runtimes.flatMap(rt => S[rt].points.map(p => `<tr><td>${NAMES[rt]}</td><td>${p.n}</td><td>${fmtMB(p.pss_mb)}</td><td>${fmtMB(p.rss_mb)}</td><td>${fmtMB(p.private_mb)}</td><td>${p.procs}</td><td>${fmtMs(p.start_ms_median)}</td></tr>`)).join("")}</tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>How this was measured</h2>
+      <div class="method">
+        <p>For each count, the script starts that many containers running <code>sleep</code> from the image <code>${esc(env.image)}</code>, one of them with a published port. It waits ${DATA.settings.settle_s} seconds, then adds up the memory of the runtime's own processes and removes everything again.</p>
+        <p><b>kedge:</b> its per-container <code>kedge-shim</code> processes, because it has no daemon.${hasDocker ? " <b>Docker:</b> <code>dockerd</code>, <code>containerd</code>, the <code>containerd-shim-runc-v2</code> processes and <code>docker-proxy</code>." : ""} PSS splits pages shared between processes fairly, so the totals don't double-count. The per-container figure is the slope of a straight-line fit through the counts above zero.</p>
+      </div>
+      <dl class="env" style="margin-top:14px">
+        <dt>Machine</dt><dd>${esc(env.cpu || "unknown CPU")}, ${env.cpus} CPUs, ${env.mem_total_kb ? (env.mem_total_kb / 1048576).toFixed(1) + " GB RAM" : ""}</dd>
+        <dt>System</dt><dd>${esc(env.os || "Linux")}, kernel ${esc(env.kernel)}</dd>
+        <dt>Versions</dt><dd>${esc(env.kedge_version)}${env.docker_version ? `; Docker ${esc(env.docker_version)}` : ""}</dd>
+        <dt>Binaries on disk</dt><dd>kedge ${fmtMB((DATA.binaries_bytes.kedge.kedge || 0) / 1048576)}${hasDocker ? `; Docker ${fmtMB(Object.values(DATA.binaries_bytes.docker).reduce((a, b) => a + b, 0) / 1048576)} (${Object.keys(DATA.binaries_bytes.docker).join(", ")})` : ""}</dd>
+        <dt>Measured</dt><dd>${esc(env.date)}; counts ${DATA.settings.sizes.join(", ")}</dd>
+      </dl>
+    </section>`;
+
+  drawLine(runtimes);
+  drawParts(runtimes, maxN);
+  drawStart(runtimes);
+  for (const b of document.querySelectorAll("[data-png]")) b.addEventListener("click", () => savePng(b.dataset.png));
+}
+
+function tipFor(host) {
+  let t = host.querySelector(".tip");
+  if (!t) { t = document.createElement("div"); t.className = "tip"; host.appendChild(t); }
+  return t;
+}
+function placeTip(t, host, x, y) {
+  t.style.display = "block";
+  const w = t.offsetWidth, hw = host.clientWidth;
+  t.style.left = Math.min(Math.max(0, x + 14), hw - w) + "px";
+  t.style.top = Math.max(0, y - t.offsetHeight - 10) + "px";
+}
+
+function drawLine(runtimes) {
+  const host = $("#chart-mem");
+  const S = DATA.summary, W = 960, H = 380, m = { l: 64, r: 136, t: 16, b: 46 };
+  const sizes = DATA.settings.sizes;
+  const maxX = Math.max(...sizes) || 1;
+  const ys = scale(Math.max(...runtimes.flatMap(rt => S[rt].points.map(p => p.pss_mb))) * 1.04), maxY = ys.max;
+  const x = n => m.l + (n / maxX) * (W - m.l - m.r);
+  const y = v => H - m.b - (v / maxY) * (H - m.t - m.b);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Line chart of runtime memory against number of containers" });
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: H, fill: css("--surface-1") }));
+  const fontSec = { fill: css("--text-secondary"), "font-size": 13, "font-family": "system-ui, -apple-system, Segoe UI, sans-serif" };
+  for (const t of ys.ticks) {
+    svg.appendChild(svgEl("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: t === 0 ? css("--axis") : css("--grid"), "stroke-width": 1 }));
+    svg.appendChild(svgEl("text", { ...fontSec, x: m.l - 10, y: y(t) + 4, "text-anchor": "end", "font-variant-numeric": "tabular-nums" }, tickLabel(t)));
+  }
+  for (const n of sizes) svg.appendChild(svgEl("text", { ...fontSec, x: x(n), y: H - m.b + 22, "text-anchor": "middle" }, n));
+  svg.appendChild(svgEl("text", { ...fontSec, x: (m.l + W - m.r) / 2, y: H - 6, "text-anchor": "middle" }, "Containers running"));
+  svg.appendChild(svgEl("text", { ...fontSec, x: 16, y: H / 2, transform: `rotate(-90 16 ${H / 2})`, "text-anchor": "middle" }, "MB"));
+  for (const rt of runtimes) {
+    const col = css(SERIES[rt]);
+    const pts = S[rt].points;
+    svg.appendChild(svgEl("polyline", { points: pts.map(p => `${x(p.n)},${y(p.pss_mb)}`).join(" "), fill: "none", stroke: col, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    for (const p of pts) svg.appendChild(svgEl("circle", { cx: x(p.n), cy: y(p.pss_mb), r: 4, fill: col, stroke: css("--surface-1"), "stroke-width": 2 }));
+    const last = pts[pts.length - 1];
+    svg.appendChild(svgEl("text", { x: x(last.n) + 10, y: y(last.pss_mb) + 4, fill: css("--text-primary"), "font-size": 14, "font-weight": 600, "font-family": "system-ui, -apple-system, Segoe UI, sans-serif" }, `${NAMES[rt]} ${last.pss_mb >= 10 ? Math.round(last.pss_mb) : last.pss_mb.toFixed(1)} MB`));
+  }
+  const cross = svgEl("line", { y1: m.t, y2: H - m.b, stroke: css("--axis"), "stroke-width": 1, visibility: "hidden" });
+  svg.appendChild(cross);
+  const hit = svgEl("rect", { x: m.l - 20, y: m.t, width: W - m.l - m.r + 40, height: H - m.t - m.b, fill: "transparent" });
+  svg.appendChild(hit);
+  host.innerHTML = "";
+  host.appendChild(svg);
+  const tip = tipFor(host);
+  const move = ev => {
+    const r = svg.getBoundingClientRect(), scale = W / r.width;
+    const px = (ev.clientX - r.left) * scale;
+    const n = sizes.reduce((a, b) => Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a);
+    cross.setAttribute("x1", x(n)); cross.setAttribute("x2", x(n)); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${n} container${n === 1 ? "" : "s"}</b>` + runtimes.map(rt => {
+      const p = S[rt].points.find(q => q.n === n);
+      return `<div class="r"><i style="background:var(${SERIES[rt]})"></i>${NAMES[rt]}: ${fmtMB(p?.pss_mb)}${p ? ` in ${p.procs} process${p.procs === 1 ? "" : "es"}` : ""}</div>`;
+    }).join("");
+    placeTip(tip, host, x(n) / scale, ev.clientY - r.top);
+  };
+  hit.addEventListener("mousemove", move);
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
+}
+
+function drawParts(runtimes, maxN) {
+  const host = $("#chart-parts");
+  const S = DATA.summary;
+  const rows = runtimes.map(rt => ({ rt, parts: S[rt].points.find(p => p.n === maxN)?.parts_pss_mb || {} }));
+  const used = PARTS.filter(([k]) => rows.some(r => r.parts[k] > 0));
+  $("#parts-legend").innerHTML = used.map(([, label, v]) => `<span><i style="background:var(${v})"></i>${label}</span>`).join("");
+  const W = 960, rowH = 46, gap = 26, m = { l: 92, r: 110, t: 8, b: 36 };
+  const H = m.t + rows.length * rowH + (rows.length - 1) * gap + m.b;
+  const totals = rows.map(r => Object.values(r.parts).reduce((a, b) => a + b, 0));
+  const xs = scale(Math.max(...totals) * 1.02, 4), maxX = xs.max;
+  const x = v => m.l + (v / maxX) * (W - m.l - m.r);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Stacked bars of memory by process" });
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: H, fill: css("--surface-1") }));
+  const font = "system-ui, -apple-system, Segoe UI, sans-serif";
+  for (const t of xs.ticks) {
+    svg.appendChild(svgEl("line", { x1: x(t), x2: x(t), y1: m.t, y2: H - m.b, stroke: t === 0 ? css("--axis") : css("--grid"), "stroke-width": 1 }));
+    svg.appendChild(svgEl("text", { x: x(t), y: H - m.b + 20, "text-anchor": "middle", fill: css("--text-secondary"), "font-size": 13, "font-family": font }, tickLabel(t)));
+  }
+  host.innerHTML = "";
+  host.appendChild(svg);
+  const tip = tipFor(host);
+  rows.forEach((row, i) => {
+    const y0 = m.t + i * (rowH + gap);
+    svg.appendChild(svgEl("text", { x: m.l - 12, y: y0 + rowH / 2 + 5, "text-anchor": "end", fill: css("--text-primary"), "font-size": 15, "font-weight": 600, "font-family": font }, NAMES[row.rt]));
+    let acc = 0;
+    const segs = used.filter(([k]) => row.parts[k] > 0);
+    segs.forEach(([k, label, v], j) => {
+      const val = row.parts[k];
+      const x0 = x(acc), x1 = x(acc + val);
+      const w = Math.max(1, x1 - x0 - (j < segs.length - 1 ? 2 : 0)); // 2px surface gap between fills
+      const isLast = j === segs.length - 1;
+      const r = Math.min(4, w / 2);
+      // Rounded only on the data end (right side of the last segment).
+      const d = isLast
+        ? `M${x0},${y0} h${w - r} a${r},${r} 0 0 1 ${r},${r} v${rowH - 2 * r} a${r},${r} 0 0 1 ${-r},${r} h${-(w - r)} z`
+        : `M${x0},${y0} h${w} v${rowH} h${-w} z`;
+      const seg = svgEl("path", { d, fill: css(v) });
+      svg.appendChild(seg);
+      if (w > 64) {
+        const ink = v === "--series-4" ? css("--on-fill-yellow") : css("--on-fill");
+        svg.appendChild(svgEl("text", { x: x0 + 10, y: y0 + rowH / 2 + 5, fill: ink, "font-size": 13, "font-family": font, "pointer-events": "none" }, fmtMB(val)));
+      }
+      seg.addEventListener("mousemove", ev => {
+        const b = svg.getBoundingClientRect();
+        tip.innerHTML = `<div class="r"><i style="background:var(${v})"></i><b>${label}</b></div>${NAMES[row.rt]}: ${fmtMB(val)} (${Math.round((val / totals[i]) * 100)}% of ${fmtMB(totals[i])})`;
+        placeTip(tip, host, ev.clientX - b.left, ev.clientY - b.top);
+      });
+      seg.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+      acc += val;
+    });
+    svg.appendChild(svgEl("text", { x: x(totals[i]) + 10, y: y0 + rowH / 2 + 5, fill: css("--text-primary"), "font-size": 14, "font-weight": 600, "font-family": font }, fmtMB(totals[i])));
+  });
+}
+
+function drawStart(runtimes) {
+  const host = $("#chart-start");
+  const S = DATA.summary;
+  const W = 960, rowH = 30, gap = 14, m = { l: 92, r: 90, t: 4, b: 34 };
+  const H = m.t + runtimes.length * rowH + (runtimes.length - 1) * gap + m.b;
+  const xs = scale(Math.max(...runtimes.map(rt => S[rt].start_ms_median || 0)) * 1.05, 4), maxX = xs.max;
+  const x = v => m.l + (v / maxX) * (W - m.l - m.r);
+  const font = "system-ui, -apple-system, Segoe UI, sans-serif";
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Bars of median container start time" });
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width: W, height: H, fill: css("--surface-1") }));
+  for (const t of xs.ticks) {
+    svg.appendChild(svgEl("line", { x1: x(t), x2: x(t), y1: m.t, y2: H - m.b, stroke: t === 0 ? css("--axis") : css("--grid"), "stroke-width": 1 }));
+    svg.appendChild(svgEl("text", { x: x(t), y: H - m.b + 20, "text-anchor": "middle", fill: css("--text-secondary"), "font-size": 13, "font-family": font }, tickLabel(t)));
+  }
+  host.innerHTML = "";
+  host.appendChild(svg);
+  const tip = tipFor(host);
+  runtimes.forEach((rt, i) => {
+    const y0 = m.t + i * (rowH + gap), v = S[rt].start_ms_median || 0, w = Math.max(2, x(v) - x(0)), r = Math.min(4, w / 2);
+    svg.appendChild(svgEl("text", { x: m.l - 12, y: y0 + rowH / 2 + 5, "text-anchor": "end", fill: css("--text-primary"), "font-size": 15, "font-weight": 600, "font-family": font }, NAMES[rt]));
+    const bar = svgEl("path", { d: `M${x(0)},${y0} h${w - r} a${r},${r} 0 0 1 ${r},${r} v${rowH - 2 * r} a${r},${r} 0 0 1 ${-r},${r} h${-(w - r)} z`, fill: css(SERIES[rt]) });
+    svg.appendChild(bar);
+    svg.appendChild(svgEl("text", { x: x(v) + 10, y: y0 + rowH / 2 + 5, fill: css("--text-primary"), "font-size": 14, "font-weight": 600, "font-family": font }, fmtMs(v)));
+    bar.addEventListener("mousemove", ev => {
+      const b = svg.getBoundingClientRect();
+      const all = S[rt].points.filter(p => p.start_ms_median != null).map(p => `${p.n}: ${fmtMs(p.start_ms_median)}`).join(", ");
+      tip.innerHTML = `<b>${NAMES[rt]}</b>: median ${fmtMs(v)}<div style="color:var(--text-secondary)">By container count: ${all}</div>`;
+      placeTip(tip, host, ev.clientX - b.left, ev.clientY - b.top);
+    });
+    bar.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  });
+}
+
+/** Save a chart card (title + legend + chart) as a 2× PNG for slides. */
+function savePng(cardId) {
+  const card = document.getElementById(cardId);
+  const svg = card.querySelector("svg");
+  const title = card.querySelector("h2").textContent, sub = card.querySelector(".sub").textContent;
+  const legend = [...card.querySelectorAll(".legend span")].map(s => ({ text: s.textContent, color: getComputedStyle(s.querySelector("i")).backgroundColor }));
+  const vb = svg.viewBox.baseVal, pad = 32, headH = 74 + (legend.length ? 30 : 0);
+  const out = svgEl("svg", { xmlns: "http://www.w3.org/2000/svg", width: vb.width + pad * 2, height: vb.height + headH + pad, viewBox: `0 0 ${vb.width + pad * 2} ${vb.height + headH + pad}` });
+  const font = "system-ui, -apple-system, Segoe UI, sans-serif";
+  out.appendChild(svgEl("rect", { width: "100%", height: "100%", fill: css("--surface-1") }));
+  out.appendChild(svgEl("text", { x: pad, y: pad + 18, fill: css("--text-primary"), "font-size": 22, "font-weight": 600, "font-family": font }, title));
+  out.appendChild(svgEl("text", { x: pad, y: pad + 42, fill: css("--text-secondary"), "font-size": 15, "font-family": font }, sub));
+  let lx = pad;
+  for (const l of legend) {
+    out.appendChild(svgEl("rect", { x: lx, y: pad + 58, width: 12, height: 12, rx: 3, fill: l.color }));
+    const t = svgEl("text", { x: lx + 18, y: pad + 69, fill: css("--text-secondary"), "font-size": 14, "font-family": font }, l.text);
+    out.appendChild(t);
+    const ctx = (savePng.ctx ||= document.createElement("canvas").getContext("2d"));
+    ctx.font = `14px ${font}`;
+    lx += 18 + ctx.measureText(l.text).width + 22;
+  }
+  const inner = svg.cloneNode(true);
+  inner.setAttribute("x", pad); inner.setAttribute("y", headH); inner.setAttribute("width", vb.width); inner.setAttribute("height", vb.height);
+  out.appendChild(inner);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)], { type: "image/svg+xml" }));
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas");
+    c.width = out.getAttribute("width") * 2; c.height = out.getAttribute("height") * 2;
+    const ctx = c.getContext("2d");
+    ctx.scale(2, 2);
+    ctx.drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    c.toBlob(b => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(b);
+      a.download = `kedge-benchmark-${cardId.replace("c-", "")}.png`;
+      a.click();
+    });
+  };
+  img.src = url;
+}
+
+render();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+</script>
+</body>
+</html>

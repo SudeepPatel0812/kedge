@@ -1,0 +1,20 @@
+# Lima VM that hosts kedge on macOS (created by install-macos.sh).
+# Apple's Virtualization framework, Ubuntu 24.04, your home folder shared
+# at the same path so `kedge` commands can use files from your Mac.
+vmType: vz
+mountType: virtiofs
+images:
+- location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
+  arch: "aarch64"
+- location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+  arch: "x86_64"
+cpus: 2
+memory: "2GiB"
+disk: "30GiB"
+mounts:
+- location: "~"
+  writable: true
+# kedge replaces Lima's bundled containerd.
+containerd:
+  system: false
+  user: false

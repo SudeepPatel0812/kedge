@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kedge
+GenericName=Container manager
+Comment=Run and manage containers
+Exec=kedge open
+Icon=kedge
+Terminal=false
+Categories=Development;System;
+Keywords=container;compose;oci;kedge;
+StartupWMClass=kedge

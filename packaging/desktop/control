@@ -1,0 +1,12 @@
+Package: kedge-desktop
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: kedge maintainers <kedge@example.invalid>
+Installed-Size: @SIZE@
+Depends: kedge (>= @VERSION@), libvulkan1, mesa-vulkan-drivers | vulkan-icd, libxkbcommon-x11-0, libxkbcommon0, libwayland-client0, libfontconfig1, libfreetype6, libx11-xcb1, libxcb1
+Section: admin
+Priority: optional
+Description: native desktop app for kedge (GPUI)
+ A GPU-accelerated Rust app for kedge, built with GPUI, Zed's UI
+ framework: see running containers sized by memory, follow logs, run
+ commands in containers, manage images. "Kedge" in the app menu opens it.

@@ -1,0 +1,150 @@
+# Builds every kedge package, including the native desktop app for Windows
+# and macOS, which can only be compiled on those systems.
+#
+#   - Run it by hand from the Actions tab (workflow_dispatch): the packages
+#     are attached to the run as artifacts.
+#   - Push a tag like v0.1.0: the packages are also published as a GitHub
+#     release.
+#
+# macOS signing is optional. Without secrets the app gets an ad-hoc signature
+# and people open it the first time with right-click > Open. To sign with a
+# Developer ID, add the secrets MACOS_CERT_P12 (base64 .p12), MACOS_CERT_PASSWORD
+# and MACOS_SIGN_IDENTITY ("Developer ID Application: Name (TEAMID)").
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build kedge-desktop.exe
+        run: cargo build --release --manifest-path desktop/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: desktop/target/release/kedge-desktop.exe
+
+  desktop-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build a universal kedge-desktop (Apple Silicon + Intel)
+        working-directory: desktop
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -create -output kedge-desktop \
+            target/aarch64-apple-darwin/release/kedge-desktop \
+            target/x86_64-apple-darwin/release/kedge-desktop
+          lipo -info kedge-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: desktop/kedge-desktop
+
+  packages:
+    needs: [desktop-windows, desktop-macos]
+    # The oldest supported runner, so kedge-desktop's .deb works on older distros.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            desktop
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis zip dpkg-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+          pip install ziglang
+          cargo install --locked cargo-zigbuild
+      - uses: actions/download-artifact@v4
+        with:
+          path: native
+      - name: Build packages
+        run: |
+          KEDGE_DESKTOP_EXE=native/desktop-windows/kedge-desktop.exe \
+          KEDGE_DESKTOP_MAC=native/desktop-macos/kedge-desktop \
+            scripts/package.sh
+          scripts/package-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+
+  dmg:
+    needs: packages
+    runs-on: macos-14
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Import the signing certificate
+        if: ${{ env.MACOS_CERT_P12 != '' }}
+        env:
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          echo "$MACOS_CERT_P12" | base64 --decode > cert.p12
+          security create-keychain -p ci build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security import cert.p12 -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+          rm cert.p12
+      - name: Make Kedge.dmg
+        env:
+          KEDGE_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          mkdir app
+          ditto -x -k "dist/Kedge-$VERSION-macos-app.zip" app
+          scripts/make-dmg.sh app/Kedge.app "Kedge-$VERSION.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg
+          path: Kedge-*.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [packages, dmg]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --repo "$GITHUB_REPOSITORY" --title "kedge ${GITHUB_REF_NAME#v}" --generate-notes

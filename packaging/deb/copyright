@@ -1,0 +1,12 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: @NAME@
+Source: https://github.com/SudeepPatel0812/kedge
+
+Files: *
+Copyright: 2026 The kedge contributors
+License: MIT or Apache-2.0
+ The full licence texts are in /usr/share/doc/@NAME@/LICENSE-MIT and
+ /usr/share/doc/@NAME@/LICENSE-APACHE.
+Comment: This package bundles statically linked Rust crates. Their
+ licences, copyright notices and NOTICE files are reproduced in
+ /usr/share/doc/@NAME@/THIRD-PARTY-NOTICES.txt.

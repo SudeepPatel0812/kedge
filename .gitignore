@@ -1,0 +1,5 @@
+/target
+/dist
+/desktop/target
+__pycache__/
+*.tar.gz

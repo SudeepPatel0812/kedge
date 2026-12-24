@@ -1,0 +1,13 @@
+[Unit]
+Description=kedge dashboard (started on demand)
+Requires=kedge-ui.socket
+After=kedge-ui.socket network.target
+
+[Service]
+Type=simple
+# Exits after 10 idle minutes; the socket starts it again when needed.
+ExecStart=/usr/bin/kedge ui --systemd --idle-exit=600
+# Containers started from the dashboard must outlive the UI process, so
+# only the UI itself is stopped, never the container monitors it spawned.
+KillMode=process
+Restart=no

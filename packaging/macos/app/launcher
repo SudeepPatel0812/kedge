@@ -1,0 +1,32 @@
+#!/bin/bash
+# Kedge.app's entry point.
+#  - First open: runs the setup (Lima VM + kedge inside it) in Terminal.
+#  - After that: starts the native desktop app when the bundle has one,
+#    otherwise opens the dashboard in its own window.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+CONTENTS="$(cd "$(dirname "$0")/.." && pwd)"
+SETUP="$CONTENTS/Resources/setup"
+
+installed() {
+    command -v limactl >/dev/null 2>&1 &&
+        limactl list -q 2>/dev/null | grep -qx kedge &&
+        command -v kedge >/dev/null 2>&1
+}
+
+if ! installed; then
+    # Terminal shows the progress and any question (Homebrew, the VM download).
+    osascript \
+        -e 'on run argv' \
+        -e 'tell application "Terminal"' \
+        -e 'activate' \
+        -e 'do script "KEDGE_APP_BUNDLE=1 " & quoted form of (item 1 of argv) & "; echo; echo \"You can close this window and open Kedge again.\""' \
+        -e 'end tell' \
+        -e 'end run' \
+        "$SETUP/install-macos.sh" >/dev/null
+    exit 0
+fi
+
+if [ -x "$CONTENTS/MacOS/kedge-desktop" ]; then
+    exec "$CONTENTS/MacOS/kedge-desktop"
+fi
+exec kedge open

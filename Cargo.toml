@@ -1,0 +1,31 @@
+[package]
+name = "kedge"
+version = "0.1.0"
+edition = "2024"
+description = "A small, daemonless container runtime for OCI images"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/SudeepPatel0812/kedge"
+
+[dependencies]
+base64 = "0.23"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+flate2 = "1.1.11"
+hex = "0.4.3"
+libc = "0.2.191"
+nix = { version = "0.32.0", features = ["sched", "mount", "process", "signal", "hostname", "fs", "user", "term", "ioctl", "socket", "net"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_yaml = "0.9.34"
+sha2 = "0.11.3"
+tar = "0.4.46"
+tiny_http = "0.12.0"
+ureq = { version = "3.5.2", features = ["json"] }
+
+# Small, lean binary: fewer code pages mapped into every monitor process.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

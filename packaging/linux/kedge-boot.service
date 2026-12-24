@@ -1,0 +1,14 @@
+[Unit]
+Description=Start kedge containers that have a restart policy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/kedge boot
+RemainAfterExit=yes
+# The containers it starts must keep running after this unit finishes.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

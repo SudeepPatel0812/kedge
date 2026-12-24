@@ -1,0 +1,11 @@
+[Unit]
+Description=kedge dashboard (listening socket)
+
+[Socket]
+# systemd holds this port and starts kedge-ui.service on the first
+# connection, so nothing runs until you open the dashboard.
+ListenStream=127.0.0.1:7777
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# kedge for macOS: runs kedge inside the "kedge" Lima VM.
+#   kedge <command>            any kedge command, e.g. kedge ps
+#   kedge open                 open the dashboard in its own window
+#   kedge vm start|stop|status|shell
+set -euo pipefail
+VM=${KEDGE_VM:-kedge}
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v limactl >/dev/null 2>&1 || { echo "kedge: Lima isn't installed; run install-macos.sh again." >&2; exit 1; }
+
+ensure_running() {
+    local status
+    status=$(limactl list --format '{{.Status}}' "$VM" 2>/dev/null || true)
+    case "$status" in
+        Running) ;;
+        "") echo "kedge: the kedge VM doesn't exist; run install-macos.sh." >&2; exit 1 ;;
+        *) echo "Starting the kedge VM..." >&2; limactl start "$VM" >/dev/null ;;
+    esac
+}
+
+case "${1:-}" in
+    open)
+        ensure_running
+        # `kedge open --print-url` (used by the desktop app) just prints the
+        # address; Lima forwards the VM's localhost to the Mac's.
+        if [ "${2:-}" = "--print-url" ]; then
+            exec limactl shell --workdir / "$VM" kedge open --print-url
+        fi
+        # The native desktop app, when Kedge.app includes it.
+        if [ "${2:-}" != "--browser" ]; then
+            for app in /Applications/Kedge.app "$HOME/Applications/Kedge.app"; do
+                if [ -x "$app/Contents/MacOS/kedge-desktop" ]; then exec open "$app"; fi
+            done
+        fi
+        url=$(limactl shell --workdir / "$VM" kedge open --print-url)
+        if [ -d "/Applications/Google Chrome.app" ]; then
+            open -na "Google Chrome" --args --app="$url" --window-size=800,600
+        elif [ -d "/Applications/Microsoft Edge.app" ]; then
+            open -na "Microsoft Edge" --args --app="$url" --window-size=800,600
+        else
+            open "$url"
+        fi
+        ;;
+    vm)
+        case "${2:-}" in
+            start | stop) limactl "$2" "$VM" ;;
+            shell) limactl shell "$VM" ;;
+            status) limactl list "$VM" ;;
+            *) echo "usage: kedge vm start|stop|status|shell" >&2; exit 2 ;;
+        esac
+        ;;
+    *)
+        ensure_running
+        # Your home folder is shared with the VM at the same path, so
+        # relative paths (compose files, -v ./data:/data) keep working.
+        workdir=/
+        case "$PWD" in "$HOME"*) workdir=$PWD ;; esac
+        exec limactl shell --workdir "$workdir" "$VM" sudo kedge "$@"
+        ;;
+esac
