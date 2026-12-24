@@ -24,6 +24,10 @@ use run_dialog::RunForm;
 use stacks::StacksState;
 
 const LOG_LIMIT: usize = 256 * 1024;
+/// Width of the detail panel when it sits beside the container list.
+const PANEL_W: f32 = 540.0;
+/// The list's fixed columns: name, status, memory, actions and row padding.
+const LIST_MIN_W: f32 = 210.0 + 200.0 + 150.0 + 150.0 + 20.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -60,7 +64,7 @@ impl Cols {
     /// Fixed columns (name, status, memory, actions) always show; the rest
     /// are added in order of usefulness while they still fit.
     fn for_width(w: f32) -> Self {
-        let mut free = w - (210.0 + 200.0 + 150.0 + 150.0 + 20.0);
+        let mut free = w - LIST_MIN_W;
         let mut take = |need: f32| {
             let fits = free >= need;
             if fits {
@@ -896,7 +900,7 @@ impl KedgeApp {
             .child(actions)
     }
 
-    fn panel(&self, ct: &Container, now: u64, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn panel(&self, ct: &Container, now: u64, full_width: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mono = cx.theme().mono_font_family.clone();
         let id = ct.id.clone();
         let busy = self.busy.get(&ct.id).copied();
@@ -1099,8 +1103,7 @@ impl KedgeApp {
         };
 
         div()
-            .w(px(540.))
-            .flex_shrink_0()
+            .map(|d| if full_width { d.flex_1().min_w_0() } else { d.w(px(PANEL_W)).flex_shrink_0() })
             .h_full()
             .flex()
             .flex_col()
@@ -1329,7 +1332,10 @@ impl Render for KedgeApp {
                 let snap = snap.clone();
                 let panel_open = self.page == Page::Containers
                     && self.selected.as_ref().is_some_and(|id| snap.containers.iter().any(|c| &c.id == id));
-                let list_w = f32::from(window.viewport_size().width) - 56.0 - if panel_open { 540.0 } else { 0.0 };
+                let full_w = f32::from(window.viewport_size().width) - 56.0;
+                // Too narrow for both: the panel takes the whole page until it's closed.
+                let panel_only = panel_open && full_w - PANEL_W < LIST_MIN_W;
+                let list_w = if panel_open { full_w - PANEL_W } else { full_w };
                 let page = match self.page {
                     Page::Containers => self.containers_view(&snap, Cols::for_width(list_w), cx).into_any_element(),
                     Page::Stacks => self.stacks_view(cx).into_any_element(),
@@ -1340,14 +1346,16 @@ impl Render for KedgeApp {
                         .containers
                         .iter()
                         .find(|ct| &ct.id == id)
-                        .map(|ct| self.panel(ct, snap.now, cx).into_any_element()),
+                        .map(|ct| self.panel(ct, snap.now, panel_only, cx).into_any_element()),
                     _ => None,
                 };
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(div().id("main").flex_1().min_w_0().overflow_y_scroll().px(px(28.)).pb(px(40.)).child(page))
+                    .when(!panel_only, |d| {
+                        d.child(div().id("main").flex_1().min_w_0().overflow_y_scroll().px(px(28.)).pb(px(40.)).child(page))
+                    })
                     .children(panel)
                     .into_any_element()
             }

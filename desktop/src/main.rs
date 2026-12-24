@@ -25,7 +25,8 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
+        // The size of a default Windows Terminal window (120x30).
+        let bounds = Bounds::centered(None, size(px(1113.), px(627.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some("Kedge".into()), ..Default::default() }),
