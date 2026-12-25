@@ -194,7 +194,8 @@ fn forget(host: &str) -> Result<bool> {
 // ---------------------------------------------------------------------------
 
 pub fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().http_status_as_error(false).build().into()
+    // Enough idle connections for a pull's parallel downloads to reuse theirs.
+    ureq::Agent::config_builder().http_status_as_error(false).max_idle_connections_per_host(8).build().into()
 }
 
 /// Parse `realm="https://...",service="...",scope="..."`.

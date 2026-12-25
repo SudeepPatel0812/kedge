@@ -525,8 +525,8 @@ function trackJob(onLine) {
   const timer = setInterval(async () => {
     try {
       const { line } = await api(`progress/${job}`);
-      // Skip the container ID `run -d` prints last; tidy the layer lines.
-      if (!done && line && !/^[0-9a-f]{64}$/.test(line)) onLine(line.replace(/^layer /, "Downloading layer "));
+      // Skip the container ID `run -d` prints last.
+      if (!done && line && !/^[0-9a-f]{64}$/.test(line)) onLine(line);
     } catch {}
   }, 700);
   return { job, stop: () => { done = true; clearInterval(timer); } };

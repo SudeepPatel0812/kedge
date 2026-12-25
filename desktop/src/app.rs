@@ -17,7 +17,7 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Disableable, Sizable};
 use serde_json::json;
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use registry::LoginForm;
 use run_dialog::RunForm;
@@ -456,6 +456,29 @@ impl KedgeApp {
         .detach();
     }
 
+    /// Follow a long request (pull, run, deploy): poll for its latest output
+    /// line until the returned task is dropped. The request carries the job id.
+    fn track_job(&self, client: &Client, on_line: fn(&mut Self, String), cx: &mut Context<Self>) -> (String, Task<()>) {
+        let job = format!("{:x}", SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        let (client, path) = (client.clone(), format!("progress/{job}"));
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let (c, p) = (client.clone(), path.clone());
+                let res = cx.background_executor().spawn(async move { c.get::<serde_json::Value>(&p) }).await;
+                let Some(line) = res.ok().and_then(|v| v["line"].as_str().map(str::to_string)) else { continue };
+                let alive = this.update(cx, |a, cx| {
+                    on_line(a, line);
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        });
+        (job, task)
+    }
+
     fn pull(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let name = self.pull_input.read(cx).value().trim().to_string();
@@ -465,9 +488,11 @@ impl KedgeApp {
         self.pulling = true;
         self.pull_status = Some((format!("Pulling {name}. Large images can take a minute."), false));
         cx.notify();
+        let (job, progress) = self.track_job(&client, |a, line| a.pull_status = Some((line, false)), cx);
         cx.spawn(async move |this, cx| {
-            let image = name.clone();
-            let res = cx.background_executor().spawn(async move { client.post("images/pull", json!({ "image": image })) }).await;
+            let body = json!({ "image": name, "job": job });
+            let res = cx.background_executor().spawn(async move { client.post("images/pull", body) }).await;
+            drop(progress);
             let _ = this.update(cx, |a, cx| {
                 a.pulling = false;
                 match res {

@@ -247,6 +247,8 @@ Registry settings live in `/etc/kedge/config.json`:
 
 kedge follows the usual `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables.
 
+Pulls use up to 8 connections. Layers download at the same time, and layers over 16 MB are split into parts. An interrupted part resumes where it stopped, and every layer's SHA-256 digest is checked before it's unpacked.
+
 ### Security defaults
 
 Containers get the same protections as Docker's defaults:

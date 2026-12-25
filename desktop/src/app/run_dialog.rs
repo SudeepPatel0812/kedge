@@ -14,6 +14,8 @@ pub(super) struct RunForm {
     pub restart: &'static str,
     pub error: Option<String>,
     pub busy: bool,
+    /// Latest output line (pull progress) while it's starting.
+    pub progress: Option<String>,
 }
 
 pub(super) fn input(window: &mut Window, cx: &mut Context<KedgeApp>, placeholder: &'static str) -> Entity<InputState> {
@@ -41,6 +43,7 @@ impl RunForm {
             restart: "",
             error: None,
             busy: false,
+            progress: None,
         }
     }
 }
@@ -135,10 +138,14 @@ impl KedgeApp {
         self.run.busy = true;
         self.run.error = None;
         cx.notify();
+        let (job, progress) = self.track_job(&client, |a, line| a.run.progress = Some(line), cx);
+        body["job"] = json!(job);
         cx.spawn(async move |this, cx| {
             let res = cx.background_executor().spawn(async move { client.post("containers", body) }).await;
+            drop(progress);
             let _ = this.update(cx, |a, cx| {
                 a.run.busy = false;
+                a.run.progress = None;
                 match res {
                     Ok(r) => {
                         a.run.open = false;
@@ -227,6 +234,7 @@ impl KedgeApp {
                     .child(field("Environment", None, Input::new(&f.env)))
                     .child(field("Folders", Some("Or a volume name instead of a path: data:/var/lib/data"), Input::new(&f.volumes)))
                     .child(field("Restart", Some("Restarted containers also come back after this machine reboots."), restart))
+                    .when_some(f.progress.clone(), |d, line| d.child(div().text_sm().text_color(c(MIST)).truncate().child(line)))
                     .child(
                         div()
                             .flex()

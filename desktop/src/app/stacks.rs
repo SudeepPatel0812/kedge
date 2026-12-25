@@ -17,6 +17,8 @@ pub(super) struct StacksState {
     /// Deploy output or an error, shown under the editor.
     pub output: Option<(String, bool)>,
     pub busy: Option<(String, &'static str)>,
+    /// Latest output line of the deploy that's running.
+    pub progress: Option<String>,
 }
 
 impl StacksState {
@@ -30,6 +32,7 @@ impl StacksState {
             yaml: cx.new(|cx| InputState::new(window, cx).code_editor("yaml").line_number(true)),
             output: None,
             busy: None,
+            progress: None,
         }
     }
 }
@@ -78,11 +81,14 @@ impl KedgeApp {
         };
         self.stacks.busy = Some((name.clone(), action));
         self.toast(format!("{doing} {name}…"), false, cx);
+        let (job, progress) = self.track_job(&client, |a, line| a.stacks.progress = Some(line), cx);
         cx.spawn(async move |this, cx| {
             let path = format!("stacks/{name}/{action}");
-            let res = cx.background_executor().spawn(async move { client.post(&path, json!({})) }).await;
+            let res = cx.background_executor().spawn(async move { client.post(&path, json!({ "job": job })) }).await;
+            drop(progress);
             let _ = this.update(cx, |a, cx| {
                 a.stacks.busy = None;
+                a.stacks.progress = None;
                 let show_here = a.stacks.open.as_deref() == Some(name.as_str());
                 match res {
                     Ok(r) => {
@@ -124,6 +130,7 @@ impl KedgeApp {
         self.stacks.busy = Some((name.clone(), if deploy { "up" } else { "save" }));
         self.stacks.output = None;
         cx.notify();
+        let (job, progress) = self.track_job(&client, |a, line| a.stacks.progress = Some(line), cx);
         cx.spawn(async move |this, cx| {
             let n = name.clone();
             let res = cx
@@ -136,7 +143,7 @@ impl KedgeApp {
                         .map(|w| w.iter().filter_map(|x| x.as_str()).map(|x| format!("warning: {x}")).collect())
                         .unwrap_or_default();
                     if deploy {
-                        let up = client.post(&format!("stacks/{name}/up"), json!({}))?;
+                        let up = client.post(&format!("stacks/{name}/up"), json!({ "job": job }))?;
                         text.push(up["output"].as_str().unwrap_or("").to_string());
                     } else {
                         text.push(format!("Saved {name}."));
@@ -144,8 +151,10 @@ impl KedgeApp {
                     anyhow::Ok((name, text.join("\n")))
                 })
                 .await;
+            drop(progress);
             let _ = this.update(cx, |a, cx| {
                 a.stacks.busy = None;
+                a.stacks.progress = None;
                 match res {
                     Ok((saved_name, out)) => {
                         a.stacks.new = false;
@@ -230,6 +239,9 @@ impl KedgeApp {
             .when(!st.saved, |d| d.child(div().text_xs().text_color(c(MIST)).child("Started from the command line")))
             .when_some(st.error.clone(), |d, e| d.child(div().text_xs().text_color(c(HALT)).child(e)))
             .child(div().mt_2().flex().flex_col().gap_1().children(services))
+            .when_some(self.stacks.progress.clone().filter(|_| busy.is_some()), |d, line| {
+                d.child(div().mt_2().text_xs().text_color(c(MIST)).truncate().child(line))
+            })
             .child(
                 div()
                     .mt_3()
@@ -341,6 +353,7 @@ impl KedgeApp {
                     "A standard compose file: the download runs the same way with `kedge compose up` or `docker compose up` anywhere.",
                 ))
             })
+            .when_some(s.progress.clone(), |d, line| d.child(div().text_sm().text_color(c(MIST)).truncate().child(line)))
             .when_some(s.output.clone(), |d, (text, bad)| {
                 d.child(
                     div()

@@ -7,8 +7,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 use nix::sys::stat::{mknod, Mode, SFlag};
 
 use crate::auth::{self, Challenge, Config, Credentials, TokenError, DOCKER_HUB};
@@ -151,6 +155,7 @@ fn digest_hex(digest: &str) -> Result<&str> {
 // Registry client
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct Registry {
     agent: ureq::Agent,
     host: String,
@@ -185,10 +190,15 @@ impl Registry {
     /// GET a registry path, handling auth: on 401 we read the
     /// `WWW-Authenticate` challenge, then either fetch a Bearer token (with
     /// our saved credentials, or anonymously) or send Basic credentials.
-    fn get(&mut self, path: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>> {
+    /// `range` asks for bytes `start..end` only; the registry may ignore it.
+    fn get(&mut self, path: &str, accept: &str, range: Option<(u64, u64)>) -> Result<ureq::http::Response<ureq::Body>> {
         let url = format!("{}/{}", self.base, path);
         for attempt in 0..2 {
             let mut req = self.agent.get(&url).header("Accept", accept);
+            if let Some((start, end)) = range {
+                // Offsets only make sense in the blob as stored, not re-compressed.
+                req = req.header("Range", format!("bytes={start}-{}", end - 1)).header("Accept-Encoding", "identity");
+            }
             if let Some(a) = &self.auth {
                 req = req.header("Authorization", a);
             }
@@ -236,18 +246,19 @@ impl Registry {
     }
 
     fn manifest(&mut self, reference: &str) -> Result<Value> {
-        let mut resp = self.get(&format!("manifests/{reference}"), ACCEPT_MANIFEST)?;
+        let mut resp = self.get(&format!("manifests/{reference}"), ACCEPT_MANIFEST, None)?;
         Ok(resp.body_mut().read_json()?)
     }
 
-    /// Download a blob into the blob cache, verifying its sha256 digest.
+    /// Download a small blob (the image config) into the blob cache,
+    /// verifying its sha256 digest. Layers go through `Download`.
     fn blob(&mut self, digest: &str) -> Result<PathBuf> {
         let hex_digest = digest_hex(digest)?;
         let path = store::blobs_dir().join(hex_digest);
         if path.exists() {
             return Ok(path);
         }
-        let resp = self.get(&format!("blobs/{digest}"), "*/*")?;
+        let resp = self.get(&format!("blobs/{digest}"), "*/*", None)?;
         let mut reader = resp.into_body().into_reader();
         let tmp = path.with_extension("partial");
         let mut file = File::create(&tmp)?;
@@ -271,7 +282,264 @@ impl Registry {
     }
 }
 
-fn host_arch() -> &'static str {
+// ---------------------------------------------------------------------------
+// Parallel layer downloads
+// ---------------------------------------------------------------------------
+
+/// Connections one pull uses.
+const CONNECTIONS: usize = 8;
+/// Bigger layers are downloaded in parts of this size, several at once.
+const PART_SIZE: u64 = 16 << 20;
+/// Tries in a row that receive nothing before a part fails the pull.
+const MAX_TRIES: u32 = 4;
+
+/// A layer being downloaded into `blobs/<hex>.partial`.
+struct Layer {
+    /// Position in the image, from 1.
+    number: usize,
+    digest: String,
+    hex: String,
+    size: u64,
+    tmp: PathBuf,
+    file: File,
+    received: AtomicU64,
+    /// Parts not finished yet. Whoever finishes the last one unpacks the layer.
+    left: AtomicUsize,
+    /// Set when the registry ignored `Range` and one connection took the whole blob.
+    whole: AtomicBool,
+}
+
+struct Part {
+    layer: usize,
+    start: u64,
+    end: u64,
+}
+
+/// `start..end` byte ranges covering a blob. An empty blob still gets one.
+fn split(size: u64) -> Vec<(u64, u64)> {
+    (0..size.max(1)).step_by(PART_SIZE as usize).map(|s| (s, (s + PART_SIZE).min(size))).collect()
+}
+
+impl Layer {
+    fn new(number: usize, digest: &str, size: u64) -> Result<Self> {
+        let hex = digest_hex(digest)?.to_string();
+        let tmp = store::blobs_dir().join(&hex).with_extension("partial");
+        let file = File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        Ok(Self {
+            number,
+            digest: digest.to_string(),
+            hex,
+            size,
+            tmp,
+            file,
+            received: AtomicU64::new(0),
+            left: AtomicUsize::new(split(size).len()),
+            whole: AtomicBool::new(false),
+        })
+    }
+
+    /// All parts are here: check the digest, then unpack.
+    fn finish(&self) -> Result<()> {
+        let got = sha256_file(&self.tmp)?;
+        if got != self.hex {
+            bail!("digest mismatch for {}: got sha256:{got}", self.digest);
+        }
+        ensure_layer(&self.hex, &self.tmp)?;
+        let _ = fs::remove_file(&self.tmp); // the unpacked layer is the cache now
+        Ok(())
+    }
+}
+
+/// The layers of one pull, and the queue of parts its connections work through.
+struct Download {
+    layers: Vec<Layer>,
+    parts: Vec<Part>,
+    next: AtomicUsize,
+    stop: AtomicBool,
+    error: Mutex<Option<anyhow::Error>>,
+}
+
+impl Download {
+    fn new(layers: Vec<Layer>) -> Self {
+        let parts = layers
+            .iter()
+            .enumerate()
+            .flat_map(|(layer, l)| split(l.size).into_iter().map(move |(start, end)| Part { layer, start, end }))
+            .collect();
+        Self { layers, parts, next: AtomicUsize::new(0), stop: AtomicBool::new(false), error: Mutex::new(None) }
+    }
+
+    /// Download and unpack everything, showing progress. `total` counts the
+    /// image's layers, including those already on this machine.
+    fn run(&self, reg: &Registry, total: usize) -> Result<()> {
+        let screen = Screen::detect();
+        let mut finished = total - self.layers.len();
+        let started = Instant::now();
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            for _ in 0..CONNECTIONS.min(self.parts.len()) {
+                let (reg, tx) = (reg.clone(), tx.clone());
+                s.spawn(move || self.work(reg, tx));
+            }
+            drop(tx); // so the channel closes when the last connection is done
+            loop {
+                match rx.recv_timeout(Duration::from_millis(250)) {
+                    Ok(i) => {
+                        let l: &Layer = &self.layers[i];
+                        finished += 1;
+                        screen.clear();
+                        println!("  layer {}/{total}  {}  {}", l.number, short_id(&l.digest), store::human_size(l.size));
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                let size = self.layers.iter().map(|l| l.size).sum();
+                // A connection that starts a blob over counts some bytes twice.
+                let received = self.layers.iter().map(|l| l.received.load(SeqCst).min(l.size)).sum();
+                screen.show(received, size, started.elapsed(), &format!("{finished}/{total} layers"));
+            }
+            screen.clear();
+        });
+        match self.error.lock().unwrap().take() {
+            Some(e) => {
+                for l in &self.layers {
+                    let _ = fs::remove_file(&l.tmp);
+                }
+                Err(e)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// One connection: take parts off the queue until it's empty.
+    fn work(&self, mut reg: Registry, done: mpsc::Sender<usize>) {
+        while !self.stop.load(SeqCst) {
+            let Some(part) = self.parts.get(self.next.fetch_add(1, SeqCst)) else { return };
+            let layer = &self.layers[part.layer];
+            let result = self.fetch(&mut reg, layer, part).and_then(|()| {
+                if layer.left.fetch_sub(1, SeqCst) == 1 {
+                    layer.finish()?;
+                    let _ = done.send(part.layer);
+                }
+                Ok(())
+            });
+            if let Err(e) = result {
+                self.error.lock().unwrap().get_or_insert(e);
+                self.stop.store(true, SeqCst);
+            }
+        }
+    }
+
+    /// Download one part, resuming where it stopped if the connection drops.
+    fn fetch(&self, reg: &mut Registry, layer: &Layer, part: &Part) -> Result<()> {
+        let (mut pos, mut end, mut whole) = (part.start, part.end, false);
+        let mut tries = 0;
+        loop {
+            let before = pos;
+            let Err(e) = self.receive(reg, layer, &mut pos, &mut end, &mut whole) else { return Ok(()) };
+            tries = if pos > before { 1 } else { tries + 1 };
+            if tries >= MAX_TRIES || self.stop.load(SeqCst) {
+                return Err(e.context(format!("downloading layer {}", &layer.hex[..12])));
+            }
+            std::thread::sleep(Duration::from_millis(500 * tries as u64));
+        }
+    }
+
+    /// Request bytes `pos..end` and write them in place, advancing `pos`.
+    fn receive(&self, reg: &mut Registry, layer: &Layer, pos: &mut u64, end: &mut u64, whole: &mut bool) -> Result<()> {
+        let partial = *pos > 0 || *end < layer.size;
+        let resp = reg.get(&format!("blobs/{}", layer.digest), "*/*", partial.then_some((*pos, *end)))?;
+        if partial && resp.status().as_u16() != 206 {
+            // The registry ignored `Range` and is sending the whole blob. Let
+            // one connection take all of it; the others drop theirs.
+            if !*whole && layer.whole.swap(true, SeqCst) {
+                return Ok(());
+            }
+            layer.received.store(0, SeqCst);
+            (*pos, *end, *whole) = (0, layer.size, true);
+        }
+        let mut reader = resp.into_body().into_reader();
+        let mut buf = vec![0u8; 1 << 16];
+        while *pos < *end {
+            if self.stop.load(SeqCst) {
+                bail!("cancelled");
+            }
+            let want = buf.len().min((*end - *pos) as usize);
+            let n = reader.read(&mut buf[..want])?;
+            if n == 0 {
+                bail!("the connection closed early");
+            }
+            layer.file.write_all_at(&buf[..n], *pos).context("writing to disk")?;
+            *pos += n as u64;
+            layer.received.fetch_add(n as u64, SeqCst);
+        }
+        let _ = reader.read(&mut buf); // reach the end, so the connection can be reused
+        Ok(())
+    }
+}
+
+/// How pull progress is shown.
+enum Screen {
+    /// A bar that redraws in place.
+    Terminal,
+    /// A line at a time for the dashboard and desktop app, which run kedge
+    /// with KEDGE_PROGRESS set. They start with `\r` so `ui.rs` can tell them
+    /// from output worth keeping.
+    Lines,
+    /// Nothing, so scripts and CI logs stay readable.
+    Off,
+}
+
+impl Screen {
+    fn detect() -> Self {
+        if std::env::var_os("KEDGE_PROGRESS").is_some() {
+            Screen::Lines
+        } else if std::io::stdout().is_terminal() {
+            Screen::Terminal
+        } else {
+            Screen::Off
+        }
+    }
+
+    fn show(&self, received: u64, size: u64, elapsed: Duration, layers: &str) {
+        let percent = received * 100 / size.max(1);
+        let speed = (received as f64 / elapsed.as_secs_f64().max(0.001)) as u64;
+        let state = if received < size { format!("{}/s", store::human_size(speed)) } else { "unpacking".to_string() };
+        let text =
+            format!("{percent}%  {} of {}  {state}  {layers}", store::human_size(received), store::human_size(size));
+        match self {
+            Screen::Terminal => {
+                let filled = "=".repeat(percent as usize / 5);
+                print!("\r\x1b[K  [{filled:<20}] {text}");
+                let _ = std::io::stdout().flush();
+            }
+            Screen::Lines => println!("\rDownloading {text}"),
+            Screen::Off => {}
+        }
+    }
+
+    fn clear(&self) {
+        if let Screen::Terminal = self {
+            print!("\r\x1b[K");
+            let _ = std::io::stdout().flush();
+        }
+    }
+}
+
+fn sha256_file(path: &Path) -> Result<String> {
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hex::encode(hasher.finalize()));
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+fn host_arch()-> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
@@ -334,20 +602,21 @@ pub fn pull(name: &str) -> Result<()> {
 
     let layers = manifest["layers"].as_array().ok_or_else(|| anyhow!("manifest has no layers"))?;
     let mut layer_ids = Vec::new();
+    let mut missing: Vec<Layer> = Vec::new();
     for (i, layer) in layers.iter().enumerate() {
         let digest = layer["digest"].as_str().ok_or_else(|| anyhow!("layer has no digest"))?;
         let hex = digest_hex(digest)?.to_string();
-        let size = layer["size"].as_u64().unwrap_or(0);
-        let prefix = format!("  layer {}/{}  {}", i + 1, layers.len(), short_id(digest));
-        if store::layers_dir().join(&hex).is_dir() {
-            println!("{prefix}  already exists");
+        // An image can list the same layer twice (empty ones, usually).
+        if store::layers_dir().join(&hex).is_dir() || missing.iter().any(|l| l.hex == hex) {
+            println!("  layer {}/{}  {}  already exists", i + 1, layers.len(), short_id(digest));
         } else {
-            println!("{prefix}  {}", store::human_size(size));
-            let blob = reg.blob(digest)?;
-            ensure_layer(&hex, &blob)?;
-            let _ = fs::remove_file(&blob); // the unpacked layer is the cache now
+            let size = layer["size"].as_u64().ok_or_else(|| anyhow!("layer {digest} has no size"))?;
+            missing.push(Layer::new(i + 1, digest, size)?);
         }
         layer_ids.push(hex);
+    }
+    if !missing.is_empty() {
+        Download::new(missing).run(&reg, layers.len())?;
     }
 
     install(&r, layer_ids, image_config, short_id(&config_digest))?;
@@ -382,17 +651,7 @@ fn open_manifest(cfg: &Config, r: &Reference) -> Result<(Registry, Value)> {
 /// Import a flat rootfs tarball (optionally gzipped) as an image.
 pub fn import(tarball: &Path, name: &str) -> Result<()> {
     let r = Reference::parse(name)?;
-    let mut file = File::open(tarball).with_context(|| format!("opening {}", tarball.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let hex = hex::encode(hasher.finalize());
+    let hex = sha256_file(tarball)?;
     let config = ImageConfig {
         env: vec![format!("PATH={DEFAULT_PATH}")],
         cmd: vec!["/bin/sh".to_string()],
@@ -602,4 +861,21 @@ pub fn remove(name: &str) -> Result<()> {
     gc_layers();
     println!("Deleted: {}", r.name());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_cover_the_blob_exactly() {
+        for size in [0, 1, PART_SIZE - 1, PART_SIZE, PART_SIZE + 1, PART_SIZE * 3 + 7] {
+            let parts = split(size);
+            assert_eq!(parts[0].0, 0);
+            assert_eq!(parts.last().unwrap().1, size);
+            assert!(parts.windows(2).all(|w| w[0].1 == w[1].0));
+            assert!(parts.iter().all(|(s, e)| e - s <= PART_SIZE));
+        }
+        assert_eq!(split(PART_SIZE).len(), 1);
+    }
 }

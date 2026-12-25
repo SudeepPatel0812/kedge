@@ -292,7 +292,8 @@ fn route(method: &Method, path: &str, query: &str, body: &Value) -> Result<Optio
                     if !file.exists() {
                         bail!("stack {name} has no saved compose file");
                     }
-                    cli(&["compose", "-f", &file_arg, "-p", &name, "up"], 1800)?.into_result()?
+                    let args = ["compose", "-f", &file_arg, "-p", &name, "up"];
+                    cli_tracked(&args, 1800, job_arg(body).as_deref())?.into_result()?
                 }
                 "down" => cli(&["compose", "-p", &name, "down"], 300)?.into_result()?,
                 "delete" => {
@@ -365,7 +366,7 @@ fn cli(args: &[&str], timeout_secs: u64) -> Result<Output> {
     cli_input(args, None, timeout_secs, None)
 }
 
-/// Like `cli`, recording each stdout line under `job` while it runs.
+/// Like `cli`, recording the latest stdout line under `job` while it runs.
 fn cli_tracked(args: &[&str], timeout_secs: u64, job: Option<&str>) -> Result<Output> {
     let out = cli_input(args, None, timeout_secs, job);
     if let (Some(job), Ok(mut m)) = (job, PROGRESS.lock()) {
@@ -382,7 +383,11 @@ fn job_arg(body: &Value) -> Option<String> {
 /// Like `cli`, feeding `input` on stdin (used for passwords, which must not
 /// appear in the process list).
 fn cli_input(args: &[&str], input: Option<&str>, timeout_secs: u64, job: Option<&str>) -> Result<Output> {
-    let mut child = Command::new("/proc/self/exe")
+    let mut cmd = Command::new("/proc/self/exe");
+    if job.is_some() {
+        cmd.env("KEDGE_PROGRESS", "1");
+    }
+    let mut child = cmd
         .args(args)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -407,8 +412,11 @@ fn cli_input(args: &[&str], input: Option<&str>, timeout_secs: u64, job: Option<
                         m.insert(job.clone(), text);
                     }
                 }
-                let room = MAX_OUTPUT.saturating_sub(buf.len());
-                buf.extend_from_slice(&line[..line.len().min(room)]);
+                // Pull progress (see `image::Screen`) is only for the job.
+                if !line.starts_with(b"\r") {
+                    let room = MAX_OUTPUT.saturating_sub(buf.len());
+                    buf.extend_from_slice(&line[..line.len().min(room)]);
+                }
                 line.clear();
             }
             String::from_utf8_lossy(&buf).into_owned()

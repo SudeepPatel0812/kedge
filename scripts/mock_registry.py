@@ -8,6 +8,8 @@
 - private/app needs a login (alice / hunter2); /v2/ answers the login check
 - --basic: plain Basic auth on every request, like registry:2 with htpasswd
 - --port N, --repos a,b: serve the same image under other names (mirrors)
+- blobs support Range requests; --no-range ignores them, like some registries
+- --flaky: the first response for each blob or part stops halfway
 
     python3 scripts/mock_registry.py mini.tar.gz [--port 5000] [--basic] [--repos test/app,private/app]
 """
@@ -20,7 +22,10 @@ ap.add_argument("rootfs")
 ap.add_argument("--port", type=int, default=5000)
 ap.add_argument("--basic", action="store_true")
 ap.add_argument("--repos", default="test/app,private/app")
+ap.add_argument("--no-range", action="store_true")
+ap.add_argument("--flaky", action="store_true")
 args = ap.parse_args()
+interrupted = set()  # --flaky: blobs and parts already cut short once
 PORT = args.port
 REPOS = args.repos.split(",")
 USER, PASSWORD = "alice", "hunter2"
@@ -95,6 +100,21 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_blob(self, digest):
+        data, code, rng = blobs[digest], 200, self.headers.get("Range")
+        if rng and not args.no_range:
+            start, end = rng.removeprefix("bytes=").split("-")
+            data, code = data[int(start):int(end) + 1], 206
+        if args.flaky and len(data) > 1 << 20 and (digest, rng) not in interrupted:
+            interrupted.add((digest, rng))
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:len(data) // 2])
+            self.close_connection = True
+            return
+        self.send(code, data, "application/octet-stream")
+
     def challenge(self):
         if args.basic:
             hdr = 'Basic realm="mock"'
@@ -133,7 +153,7 @@ class H(BaseHTTPRequestHandler):
         if u.path.startswith("/cdn/"):
             if self.headers.get("Authorization"):
                 return self.send(400, b"CDN: unexpected Authorization header")
-            return self.send(200, blobs[u.path[5:]], "application/octet-stream")
+            return self.send_blob(u.path[5:])
         if u.path == "/v2/":
             if self.headers.get("Authorization") in (BASIC, f"Bearer {USER_TOKEN}"):
                 return self.send(200, b"{}")
@@ -150,7 +170,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, blobs[rest[10:]], "application/vnd.oci.image.manifest.v1+json")
         if rest.startswith("blobs/") and rest[6:] in blobs:
             if args.basic:
-                return self.send(200, blobs[rest[6:]], "application/octet-stream")
+                return self.send_blob(rest[6:])
             return self.send(307, headers=[("Location", f"http://127.0.0.1:{PORT}/cdn/{rest[6:]}")])
         self.send(404)
 
