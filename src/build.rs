@@ -831,7 +831,7 @@ fn normalize(p: &Path) -> String {
 /// Join `path` onto `root`, resolving symlinks *inside* root (an absolute
 /// link target is relative to root, `..` can't climb out). Components that
 /// don't exist yet are appended as they are.
-fn secure_join(root: &Path, path: &str) -> Result<PathBuf> {
+pub(crate) fn secure_join(root: &Path, path: &str) -> Result<PathBuf> {
     let mut parts: Vec<String> = path.split('/').filter(|c| !c.is_empty() && *c != ".").map(str::to_string).collect();
     parts.reverse();
     let mut cur: Vec<String> = Vec::new();

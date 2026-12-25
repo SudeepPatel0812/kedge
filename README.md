@@ -193,6 +193,8 @@ sudo kedge compose ps
 sudo kedge compose down -v
 ```
 
+An empty named volume starts with the contents, owner and permissions of the image's folder at that path, as in Docker, so images that run as a non-root user can write to it.
+
 ### Networks
 
 - **Default:** every container joins `bridge` (the `kedge0` bridge, 10.88.0.0/16), as in Docker.
@@ -374,7 +376,7 @@ volumes:
 - `depends_on`, with the conditions `service_started`, `service_healthy` and `service_completed_successfully`
 - `healthcheck` (`test`, `interval`, `timeout`, `retries`, `start_period`, `start_interval`, `disable`)
 - `mem_limit`, `cpus`, `pids_limit`, `deploy.resources.limits`
-- `container_name`, `hostname`, `working_dir`, `network_mode`, `labels`, `restart`, `tty`, and the top-level `name` and `volumes`
+- `container_name`, `hostname`, `user`, `working_dir`, `network_mode`, `labels`, `restart`, `tty`, and the top-level `name` and `volumes`
 - **Variables:** `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, `${VAR:+alt}`, and `$$` for a literal `$`. Values come from `.env` next to the file (or `--env-file`), and the shell environment takes precedence. `COMPOSE_PROJECT_NAME` is honoured.
 - **Override files:** `compose.override.yaml` is merged in automatically, or you can pass several `-f` files. Merging follows Compose's rules: `environment` and `labels` merge by key, `ports` are combined, `volumes` replace entries by container path, and `command` is replaced.
 

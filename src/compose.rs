@@ -354,6 +354,10 @@ fn parse_service(name: &str, v: &Value, warnings: &mut Vec<String>) -> Result<Se
                 str_or_list(val, false, &key)?;
                 s.extra.insert(key, yaml_to_json(val));
             }
+            "user" => {
+                text()?;
+                s.extra.insert(key, yaml_to_json(val));
+            }
             "privileged" => {
                 s.extra.insert(key, yaml_to_json(val));
             }
@@ -1457,6 +1461,9 @@ pub fn up(files: &[PathBuf], env_file: Option<&Path>, project: Option<&str>, for
             if let Some(Json::Array(items)) = svc.extra.get(key) {
                 args.extend(items.iter().filter_map(json_scalar).map(|v| format!("{flag}={v}")));
             }
+        }
+        if let Some(u) = svc.extra.get("user").and_then(json_scalar) {
+            args.push(format!("--user={u}"));
         }
         if svc.extra.get("privileged").and_then(Json::as_bool) == Some(true) {
             args.push("--privileged".into());

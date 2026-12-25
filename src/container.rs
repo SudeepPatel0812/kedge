@@ -469,6 +469,9 @@ struct Spec {
     work: PathBuf,
     merged: PathBuf,
     volumes: Vec<Volume>,
+    /// Fill empty named volumes from the image. Only when the container is
+    /// created, like Docker, so a restart never brings deleted files back.
+    seed_volumes: bool,
     net: NetMode,
     ip: Option<String>,
     resolv_conf: Option<String>,
@@ -694,6 +697,7 @@ pub fn run(o: RunOpts) -> Result<i32> {
     };
     store::write_json(&Config::path(&id), &config)?;
     let mut spec = spec_from(&config, &id)?;
+    spec.seed_volumes = true;
     if o.tty && !o.detach {
         spec.size = tty::host_size();
     }
@@ -796,6 +800,7 @@ pub fn run_step(step: Step) -> Result<i32> {
         work: step.work,
         merged: dir.join("merged"),
         volumes: Vec::new(),
+        seed_volumes: false,
         net,
         ip: None,
         resolv_conf: Some(network::resolv_conf(false)),
@@ -865,6 +870,7 @@ fn spec_from(cfg: &Config, id: &str) -> Result<Spec> {
         work: dir.join("work"),
         merged: dir.join("merged"),
         volumes: cfg.volumes.clone(),
+        seed_volumes: false,
         net,
         ip: None,
         resolv_conf: (net != NetMode::None).then(|| network::resolv_conf(net == NetMode::Host)),
@@ -1416,6 +1422,24 @@ fn child_main(spec: &Spec, sync_r: i32, sync_w: i32, tty_sock: i32) -> isize {
     }
 }
 
+/// Give an empty named volume the contents, owner and mode of the image's
+/// folder it's mounted over, so images that run as a non-root user can write.
+fn seed_volume(from: &Path, volume: &Path) -> Result<()> {
+    if fs::read_dir(volume)?.next().is_some() {
+        return Ok(());
+    }
+    let out = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(from.join("."))
+        .arg(volume)
+        .output()
+        .context("running cp")?;
+    if !out.status.success() {
+        bail!("filling volume {}: {}", volume.display(), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
 fn init_container(spec: &Spec, tty_sock: i32) -> Result<Infallible> {
     if !spec.interactive && !spec.tty {
         // Like Docker: without -i the container gets no input.
@@ -1459,8 +1483,12 @@ fn init_container(spec: &Spec, tty_sock: i32) -> Result<Infallible> {
         .context("mounting overlay root filesystem")?;
 
     for v in &spec.volumes {
-        let target = root.join(v.target.trim_start_matches('/'));
+        // Symlinks in the image resolve inside it, never to a host path.
+        let target = crate::build::secure_join(root, &v.target)?;
         if v.host.is_dir() {
+            if spec.seed_volumes && v.host.starts_with(store::volumes_dir()) && target.is_dir() {
+                seed_volume(&target, &v.host)?;
+            }
             fs::create_dir_all(&target)?;
         } else {
             if let Some(p) = target.parent() {
