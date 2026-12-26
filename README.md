@@ -375,7 +375,8 @@ volumes:
 - `ports`, `volumes` (bind, named and anonymous)
 - `depends_on`, with the conditions `service_started`, `service_healthy` and `service_completed_successfully`
 - `healthcheck` (`test`, `interval`, `timeout`, `retries`, `start_period`, `start_interval`, `disable`)
-- `mem_limit`, `cpus`, `pids_limit`, `deploy.resources.limits`
+- `mem_limit`, `cpus`, `pids_limit`, `shm_size`, `deploy.resources.limits`
+- `extra_hosts`, including `host-gateway`: your Windows PC when kedge runs in WSL (in its default NAT mode), otherwise the Linux machine kedge runs on
 - `container_name`, `hostname`, `user`, `working_dir`, `network_mode`, `labels`, `restart`, `tty`, and the top-level `name` and `volumes`
 - **Variables:** `${VAR}`, `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, `${VAR:+alt}`, and `$$` for a literal `$`. Values come from `.env` next to the file (or `--env-file`), and the shell environment takes precedence. `COMPOSE_PROJECT_NAME` is honoured.
 - **Override files:** `compose.override.yaml` is merged in automatically, or you can pass several `-f` files. Merging follows Compose's rules: `environment` and `labels` merge by key, `ports` are combined, `volumes` replace entries by container path, and `command` is replaced.

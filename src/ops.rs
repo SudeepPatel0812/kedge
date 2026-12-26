@@ -129,6 +129,7 @@ fn container_json(st: &State) -> Value {
             "Memory": c.memory.unwrap_or(0),
             "NanoCpus": c.cpus.map(|x| (x * 1e9) as u64).unwrap_or(0),
             "PidsLimit": c.pids,
+            "ShmSize": c.shm_size.unwrap_or(container::SHM_SIZE),
             "RestartPolicy": { "Name": policy, "MaximumRetryCount": max },
             "AutoRemove": c.rm,
             "NetworkMode": c.net,

@@ -23,7 +23,7 @@ fn find_in_path(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn is_wsl() -> bool {
+pub fn is_wsl() -> bool {
     fs::read_to_string("/proc/sys/kernel/osrelease")
         .map(|r| r.to_lowercase().contains("microsoft"))
         .unwrap_or(false)

@@ -449,6 +449,33 @@ pub fn resolv_conf(host_network: bool) -> String {
     conf
 }
 
+/// The address `host-gateway` stands for in `--add-host`. Under WSL that's
+/// Windows, as with Docker Desktop; elsewhere it's this machine, seen from
+/// the container's network.
+pub fn host_gateway(net: &str) -> String {
+    if crate::launcher::is_wsl()
+        && let Some(ip) = windows_ip()
+    {
+        return ip;
+    }
+    get(net).map_or_else(|_| "127.0.0.1".into(), |n| n.gateway)
+}
+
+/// Windows is WSL's default gateway, but only in its default NAT mode.
+/// shortcut: other modes get the WSL side, until containers can reach
+/// Windows there.
+fn windows_ip() -> Option<String> {
+    let output = |cmd: &str, args: &[&str]| {
+        let out = Command::new(cmd).args(args).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if output("wslinfo", &["--networking-mode"]).is_some_and(|m| m.trim() != "nat") {
+        return None;
+    }
+    let route = output("ip", &["-4", "route", "show", "default"])?;
+    route.split_whitespace().skip_while(|w| *w != "via").nth(1).map(str::to_string)
+}
+
 /// Bring up `lo` inside the current network namespace (ioctl SIOCSIFFLAGS).
 pub fn loopback_up() -> Result<()> {
     unsafe {

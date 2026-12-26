@@ -70,6 +70,9 @@ pub struct RunOpts {
     /// Max number of processes
     #[arg(long = "pids-limit")]
     pids_limit: Option<u64>,
+    /// Size of /dev/shm (default 64m)
+    #[arg(long)]
+    shm_size: Option<String>,
     /// Set environment variables (KEY=VALUE, or KEY to copy from the host)
     #[arg(short, long = "env")]
     env: Vec<String>,
@@ -85,7 +88,7 @@ pub struct RunOpts {
     /// Extra name other containers on the network can use for this one
     #[arg(long)]
     network_alias: Vec<String>,
-    /// Add a line to /etc/hosts (NAME:IP)
+    /// Add a line to /etc/hosts (NAME:IP, or NAME:host-gateway for the host)
     #[arg(long = "add-host")]
     add_host: Vec<String>,
     /// Attach metadata (KEY=VALUE)
@@ -218,6 +221,20 @@ impl From<RestartPolicy> for String {
     }
 }
 
+/// Default size of /dev/shm, as in Docker.
+pub const SHM_SIZE: u64 = 64 << 20;
+
+const HOST_GATEWAY: &str = "host-gateway";
+
+/// Parse an `--add-host` or compose `extra_hosts` entry: NAME:IP or NAME=IP.
+pub fn parse_host(h: &str) -> Result<(String, String)> {
+    h.split_once([':', '='])
+        .map(|(name, ip)| (name, ip.trim_start_matches('[').trim_end_matches(']')))
+        .filter(|(name, ip)| !name.is_empty() && (*ip == HOST_GATEWAY || ip.parse::<std::net::IpAddr>().is_ok()))
+        .map(|(name, ip)| (name.to_string(), ip.to_string()))
+        .with_context(|| format!("invalid host entry {h} (expected NAME:IP or NAME:host-gateway)"))
+}
+
 /// Everything needed to start a container again, saved as config.json so
 /// `start`, restart policies and boot recovery can relaunch it later.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +251,10 @@ pub struct Config {
     pub memory: Option<u64>,
     pub cpus: Option<f64>,
     pub pids: Option<u64>,
+    /// Size of /dev/shm in bytes, if not `SHM_SIZE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shm_size: Option<u64>,
+    /// Name and IP, or `HOST_GATEWAY`, which is looked up at every start.
     pub extra_hosts: Vec<(String, String)>,
     pub rm: bool,
     pub restart: RestartPolicy,
@@ -472,6 +493,8 @@ struct Spec {
     /// Fill empty named volumes from the image. Only when the container is
     /// created, like Docker, so a restart never brings deleted files back.
     seed_volumes: bool,
+    /// Size of /dev/shm in bytes.
+    shm_size: u64,
     net: NetMode,
     ip: Option<String>,
     resolv_conf: Option<String>,
@@ -560,14 +583,7 @@ pub fn run(o: RunOpts) -> Result<i32> {
         bail!("-p/--publish requires --net bridge");
     }
     let volumes = o.volume.iter().map(|v| Volume::parse(v)).collect::<Result<Vec<_>>>()?;
-    let mut extra_hosts = Vec::new();
-    for h in &o.add_host {
-        let (name, ip) = h
-            .split_once(':')
-            .filter(|(n, ip)| !n.is_empty() && ip.parse::<std::net::IpAddr>().is_ok())
-            .with_context(|| format!("invalid --add-host {h} (expected NAME:IP)"))?;
-        extra_hosts.push((name.to_string(), ip.to_string()));
-    }
+    let extra_hosts = o.add_host.iter().map(|h| parse_host(h)).collect::<Result<Vec<_>>>()?;
     let mut labels = std::collections::BTreeMap::new();
     for l in &o.label {
         let (k, v) = l.split_once('=').unwrap_or((l.as_str(), ""));
@@ -584,6 +600,8 @@ pub fn run(o: RunOpts) -> Result<i32> {
         bail!("--rm and --restart can't be used together");
     }
     let memory = o.memory.as_deref().map(store::parse_size).transpose()?;
+    // 0 means the default, as in Docker (for tmpfs it would mean no limit).
+    let shm_size = o.shm_size.as_deref().map(store::parse_size).transpose()?.filter(|n| *n > 0);
     let (log_max_size, log_max_files) = parse_log_opts(&o.log_opt)?;
     let security = security::Security::from_flags(&o.cap_add, &o.cap_drop, o.privileged, &o.security_opt)?;
     let healthcheck = health::from_flags(
@@ -683,6 +701,7 @@ pub fn run(o: RunOpts) -> Result<i32> {
         memory,
         cpus: o.cpus,
         pids: o.pids_limit,
+        shm_size,
         extra_hosts,
         rm: o.rm,
         restart,
@@ -749,6 +768,7 @@ pub fn run_step(step: Step) -> Result<i32> {
         memory: None,
         cpus: None,
         pids: None,
+        shm_size: None,
         extra_hosts: Vec::new(),
         rm: true,
         restart: RestartPolicy::No,
@@ -801,6 +821,7 @@ pub fn run_step(step: Step) -> Result<i32> {
         merged: dir.join("merged"),
         volumes: Vec::new(),
         seed_volumes: false,
+        shm_size: SHM_SIZE,
         net,
         ip: None,
         resolv_conf: Some(network::resolv_conf(false)),
@@ -871,6 +892,7 @@ fn spec_from(cfg: &Config, id: &str) -> Result<Spec> {
         merged: dir.join("merged"),
         volumes: cfg.volumes.clone(),
         seed_volumes: false,
+        shm_size: cfg.shm_size.unwrap_or(SHM_SIZE),
         net,
         ip: None,
         resolv_conf: (net != NetMode::None).then(|| network::resolv_conf(net == NetMode::Host)),
@@ -1366,10 +1388,11 @@ fn peer_entry(s: &State) -> Option<(String, Vec<String>)> {
 
 const NET_MARK: &str = "# kedge network";
 
-fn hosts_content(hostname: &str, ip: Option<&str>, extra: &[(String, String)], peers: &[(String, Vec<String>)]) -> String {
+fn hosts_content(hostname: &str, ip: Option<&str>, net: &str, extra: &[(String, String)], peers: &[(String, Vec<String>)]) -> String {
     let own = ip.unwrap_or("127.0.1.1");
     let mut hosts = format!("127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n{own}\t{hostname}\n");
     for (name, ip) in extra {
+        let ip = if ip == HOST_GATEWAY { network::host_gateway(net) } else { ip.clone() };
         hosts.push_str(&format!("{ip}\t{name}\n"));
     }
     for (ip, names) in peers {
@@ -1394,7 +1417,7 @@ pub fn sync_hosts(net: &str) {
         }
         let peers: Vec<(String, Vec<String>)> =
             entries.iter().filter(|(id, _)| *id != m.id).map(|(_, e)| e.clone()).collect();
-        let _ = fs::write(&path, hosts_content(&cfg.hostname, m.ip.as_deref(), &cfg.extra_hosts, &peers));
+        let _ = fs::write(&path, hosts_content(&cfg.hostname, m.ip.as_deref(), net, &cfg.extra_hosts, &peers));
     }
 }
 
@@ -1517,7 +1540,7 @@ fn init_container(spec: &Spec, tty_sock: i32) -> Result<Infallible> {
     let sys_flags = if spec.security.privileged { nodev } else { nodev | MsFlags::MS_RDONLY };
     let _ = mount_fs(root, "sys", "sysfs", sys_flags, None);
     security::mask_paths(root, &spec.security)?;
-    setup_dev(root)?;
+    setup_dev(root, spec.shm_size)?;
     let etc_files = &spec.etc_files;
 
     // Swap the root filesystem. Unlike chroot, pivot_root moves the old root
@@ -1571,7 +1594,7 @@ fn mount_fs(root: &Path, dir: &str, fstype: &str, flags: MsFlags, data: Option<&
 }
 
 /// A minimal /dev: a tmpfs with the usual device nodes, like Docker's.
-fn setup_dev(root: &Path) -> Result<()> {
+fn setup_dev(root: &Path, shm_size: u64) -> Result<()> {
     let dev = root.join("dev");
     fs::create_dir_all(&dev)?;
     mount(
@@ -1620,7 +1643,7 @@ fn setup_dev(root: &Path) -> Result<()> {
         &shm,
         Some("tmpfs"),
         MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC,
-        Some("mode=1777,size=65536k"),
+        Some(format!("mode=1777,size={shm_size}").as_str()),
     );
     Ok(())
 }
@@ -1637,7 +1660,7 @@ fn write_etc_files(spec: &Spec, peers: &[(String, Vec<String>)]) -> Result<Vec<(
         Ok(())
     };
     put("hostname", "/etc/hostname", &format!("{}\n", spec.hostname))?;
-    put("hosts", "/etc/hosts", &hosts_content(&spec.hostname, spec.ip.as_deref(), &spec.extra_hosts, peers))?;
+    put("hosts", "/etc/hosts", &hosts_content(&spec.hostname, spec.ip.as_deref(), &spec.network, &spec.extra_hosts, peers))?;
     if let Some(conf) = &spec.resolv_conf {
         put("resolv.conf", "/etc/resolv.conf", conf)?;
     }

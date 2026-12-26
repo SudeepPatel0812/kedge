@@ -358,6 +358,17 @@ fn parse_service(name: &str, v: &Value, warnings: &mut Vec<String>) -> Result<Se
                 text()?;
                 s.extra.insert(key, yaml_to_json(val));
             }
+            "shm_size" => {
+                store::parse_size(&text()?).with_context(|| format!("service {name}: shm_size"))?;
+                s.extra.insert(key, yaml_to_json(val));
+            }
+            "extra_hosts" => {
+                let j = yaml_to_json(val);
+                for h in host_entries(&j) {
+                    container::parse_host(&h).with_context(|| format!("service {name}: extra_hosts"))?;
+                }
+                s.extra.insert(key, j);
+            }
             "privileged" => {
                 s.extra.insert(key, yaml_to_json(val));
             }
@@ -735,6 +746,22 @@ pub fn build_spec_of(v: &Json) -> Result<BuildSpec> {
     }
 }
 
+/// `extra_hosts` as NAME:IP or NAME=IP entries: a list, or a mapping of
+/// names to an IP or a list of IPs.
+fn host_entries(v: &Json) -> Vec<String> {
+    match v {
+        Json::Array(items) => items.iter().filter_map(json_scalar).collect(),
+        Json::Object(names) => names
+            .iter()
+            .flat_map(|(name, ips)| {
+                let ips = ips.as_array().map_or(std::slice::from_ref(ips), Vec::as_slice);
+                ips.iter().filter_map(json_scalar).map(move |ip| format!("{name}={ip}"))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn json_scalar(v: &Json) -> Option<String> {
     match v {
         Json::String(s) => Some(s.clone()),
@@ -942,14 +969,14 @@ fn interpolate_tree(v: &mut Value, env: &HashMap<String, String>, unset: &mut BT
 }
 
 /// `["A=1", "B"]` or `{A: 1}` → mapping.
-fn to_kv_mapping(v: &Value) -> Mapping {
+fn to_kv_mapping(v: &Value, separators: &[char]) -> Mapping {
     match v {
         Value::Mapping(m) => m.clone(),
         Value::Sequence(items) => {
             let mut m = Mapping::new();
             for it in items {
                 if let Some(s) = scalar(it) {
-                    match s.split_once('=') {
+                    match s.split_once(separators) {
                         Some((k, val)) => m.insert(k.into(), val.into()),
                         None => m.insert(s.as_str().into(), Value::Null),
                     };
@@ -1015,8 +1042,9 @@ fn merge_service(base: &mut Mapping, over: Mapping) {
         let merged = match (key.as_str(), existing) {
             (_, None) => v,
             ("environment" | "labels" | "extra_hosts", Some(b)) => {
-                let mut m = to_kv_mapping(&b);
-                for (kk, vv) in to_kv_mapping(&v) {
+                let separators: &[char] = if key == "extra_hosts" { &[':', '='] } else { &['='] };
+                let mut m = to_kv_mapping(&b, separators);
+                for (kk, vv) in to_kv_mapping(&v, separators) {
                     m.insert(kk, vv);
                 }
                 Value::Mapping(m)
@@ -1465,6 +1493,12 @@ pub fn up(files: &[PathBuf], env_file: Option<&Path>, project: Option<&str>, for
         if let Some(u) = svc.extra.get("user").and_then(json_scalar) {
             args.push(format!("--user={u}"));
         }
+        if let Some(s) = svc.extra.get("shm_size").and_then(json_scalar) {
+            args.push(format!("--shm-size={s}"));
+        }
+        if let Some(h) = svc.extra.get("extra_hosts") {
+            args.extend(host_entries(h).iter().map(|h| format!("--add-host={h}")));
+        }
         if svc.extra.get("privileged").and_then(Json::as_bool) == Some(true) {
             args.push("--privileged".into());
         }
@@ -1602,4 +1636,34 @@ pub fn config(files: &[PathBuf], env_file: Option<&Path>) -> Result<i32> {
     }
     print!("{}", render(&parsed.project)?);
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_hosts() {
+        let parse = |yaml: &str| -> Vec<(String, String)> {
+            let v: Value = serde_yaml::from_str(yaml).unwrap();
+            host_entries(&yaml_to_json(&v)).iter().map(|h| container::parse_host(h).unwrap()).collect()
+        };
+        let pair = |n: &str, ip: &str| (n.to_string(), ip.to_string());
+        assert_eq!(
+            parse(r#"["host.docker.internal:host-gateway", "a=10.0.0.1", "b:::1", "c=[::1]"]"#),
+            [pair("host.docker.internal", "host-gateway"), pair("a", "10.0.0.1"), pair("b", "::1"), pair("c", "::1")]
+        );
+        assert_eq!(parse("{a: 10.0.0.1, b: [10.0.0.2, 10.0.0.3]}"), [pair("a", "10.0.0.1"), pair("b", "10.0.0.2"), pair("b", "10.0.0.3")]);
+        for bad in ["a", ":10.0.0.1", "a:nope"] {
+            assert!(container::parse_host(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn override_replaces_extra_host() {
+        let map = |yaml: &str| serde_yaml::from_str::<Mapping>(yaml).unwrap();
+        let mut base = map(r#"extra_hosts: ["a:10.0.0.1", "b:10.0.0.2"]"#);
+        merge_service(&mut base, map(r#"extra_hosts: ["a:10.0.0.9"]"#));
+        assert_eq!(base, map(r#"extra_hosts: {a: 10.0.0.9, b: 10.0.0.2}"#));
+    }
 }
